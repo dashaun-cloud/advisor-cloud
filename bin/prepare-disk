@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mountpoint -q /srv/data
+uid_gid=$(docker run --rm --entrypoint /bin/bash "${ADVISOR_CLOUD_IMAGE:-advisor-cloud:local}" -c 'printf "%s:%s" "$(id -u)" "$(id -g)"')
+sudo install -d -m 0750 -o "${uid_gid%:*}" -g "${uid_gid#*:}" \
+  /srv/data/advisor-cloud /srv/data/advisor-cloud/home /srv/data/advisor-cloud/home/.m2

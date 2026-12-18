@@ -1,0 +1,95 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: liberica
+          java-version: '25'
+          cache: maven
+      - name: Test and package the release
+        id: package
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+            echo "::error::The tag must use vMAJOR.MINOR.PATCH with an optional prerelease suffix"
+            exit 1
+          fi
+          version="${TAG#v}"
+          ./mvnw -B clean verify "-Drevision=$version"
+          mkdir -p dist
+          jar="dist/advisor-cloud-$version.jar"
+          sbom="dist/advisor-cloud-$version.cdx.json"
+          cp target/advisor-cloud.jar "$jar"
+          cp target/classes/META-INF/sbom/application.cdx.json "$sbom"
+          test "$(jq -r '.metadata.component.version' "$sbom")" = "$version"
+          unzip -p "$jar" META-INF/sbom/application.cdx.json | cmp - "$sbom"
+          (cd dist && sha256sum -- ./* > SHA256SUMS)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "jar=$jar" >> "$GITHUB_OUTPUT"
+          echo "sbom=$sbom" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: ${{ steps.package.outputs.jar }}
+      - uses: actions/attest-sbom@v3
+        with:
+          subject-path: ${{ steps.package.outputs.jar }}
+          sbom-path: ${{ steps.package.outputs.sbom }}
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            options=()
+            if [[ "$VERSION" = *-* ]]; then options+=(--prerelease); fi
+            gh release create "$TAG" dist/* --verify-tag --generate-notes "${options[@]}"
+          fi
+      - name: Upload CycloneDX SBOM to OWASP Dependency-Track
+        env:
+          DTRACK_URL: ${{ vars.DTRACK_URL || secrets.DTRACK_URL || 'https://dependencytrack.dashaun.cloud' }}
+          DTRACK_API_KEY: ${{ secrets.DTRACK_API_KEY }}
+          VERSION: ${{ steps.package.outputs.version }}
+          SBOM: ${{ steps.package.outputs.sbom }}
+        run: |
+          if [[ -z "$DTRACK_API_KEY" ]]; then
+            echo "::error::Configure the DTRACK_API_KEY Actions secret"
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error -X POST "${DTRACK_URL%/}/api/v1/bom" \
+            -H "X-Api-Key: $DTRACK_API_KEY" \
+            --form-string "projectName=advisor-cloud" \
+            --form-string "projectVersion=$VERSION" \
+            --form-string "autoCreate=true" \
+            -F "bom=@$SBOM"

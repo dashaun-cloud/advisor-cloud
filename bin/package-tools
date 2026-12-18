@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+chmod 777 "$scratch"
+
+docker run --rm -i --platform linux/arm64 -v "$scratch:/out" ubuntu:26.04 bash -se <<'LINUX'
+export DEBIAN_FRONTEND=noninteractive
+apt-get -qq update
+apt-get -qq install -y --no-install-recommends ca-certificates curl git
+mkdir -p /tmp/tools/{bin,lib,libexec,git-core}
+cd /tmp/tools
+
+maven=3.9.12
+curl --fail --silent --show-error --location \
+  "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$maven/apache-maven-$maven-bin.tar.gz" \
+  -o /tmp/maven.tar.gz
+printf '%s  %s\n' '0a1be79f02466533fc1a80abbef8796e4f737c46c6574ede5658b110899942a94db634477dfd3745501c80aef9aac0d4f841d38574373f7e2d24cce89d694f70' /tmp/maven.tar.gz | sha512sum -c -
+mkdir maven
+tar -xzf /tmp/maven.tar.gz --strip-components=1 -C maven
+ln -s ../maven/bin/mvn bin/mvn
+
+cf_version=8.19.0
+curl --fail --silent --show-error --location \
+  "https://github.com/cloudfoundry/cli/releases/download/v$cf_version/cf8-cli_${cf_version}_linux_arm64.tgz" \
+  -o /tmp/cf.tar.gz
+printf '%s  %s\n' '454c29a44a51c8edc9696678403e2e40808357a397033af5a018e6ca8ee32117' /tmp/cf.tar.gz | sha256sum -c -
+tar -xzf /tmp/cf.tar.gz -C /tmp
+cp "/tmp/cf8" bin/cf
+
+cp /usr/bin/git /usr/bin/curl libexec/
+cp -L /usr/lib/git-core/git-remote-http /usr/lib/git-core/git-remote-https git-core/
+ldd /usr/bin/git /usr/bin/curl /usr/lib/git-core/git-remote-https |
+  awk '/=> \/.*\.so/ {print $3}' | sort -u |
+  while read -r dependency; do
+    case "${dependency##*/}" in
+      libc.so.*|libm.so.*|libpthread.so.*|libdl.so.*|libresolv.so.*|librt.so.*) continue ;;
+    esac
+    cp -L "$dependency" lib/
+  done
+for tool in git curl; do
+  cat > "bin/$tool" <<'WRAPPER'
+#!/bin/bash
+set -euo pipefail
+layer=$(cd "$(dirname "$0")/.." && pwd)
+export LD_LIBRARY_PATH="$layer/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export GIT_EXEC_PATH="$layer/git-core"
+exec "$layer/libexec/${0##*/}" "$@"
+WRAPPER
+done
+chmod +x bin/{git,curl}
+bin/git --version
+bin/curl --version
+bin/cf version
+tar -cf /out/linux-arm64.tar .
+chmod a+r /out/linux-arm64.tar
+LINUX
+
+cp buildpack/buildpack.toml "$scratch/"
+cp -R buildpack/bin "$scratch/"
+tar -czf buildpack/tools.tgz -C "$scratch" buildpack.toml bin linux-arm64.tar

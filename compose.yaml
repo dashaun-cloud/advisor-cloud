@@ -1,0 +1,32 @@
+services:
+  advisor-cloud:
+    image: ${ADVISOR_CLOUD_IMAGE:-advisor-cloud:local}
+    platform: linux/arm64
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    env_file:
+      - .env
+    environment:
+      HOME: /data/home
+      ADVISOR_CLOUD_DATA: /data
+      ADVISOR_MAVEN_HOME: /data/home/.m2
+      ADVISOR_CF_CONFIG: /run/advisor/cf/config.json
+    tmpfs:
+      - /tmp
+    volumes:
+      - type: bind
+        source: ${ADVISOR_DISK_MOUNT:-/srv/data/advisor-cloud}
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ADVISOR_CF_CONFIG_FILE:-./ops-local/cf/config.json}
+        target: /run/advisor/cf/config.json
+        read_only: true
+        bind:
+          create_host_path: false

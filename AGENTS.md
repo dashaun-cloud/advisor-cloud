@@ -1,0 +1,9 @@
+# Advisor Cloud
+
+DaShaun's homelab service for continuous Spring remediation and release verification. The intended operators are DaShaun and maintainers of the configured GitHub organizations and GitLab groups.
+
+Use Java 25 (Liberica via SDKMAN), Spring Boot 4.2.1, Spring AI Agent 0.8.1, Spring Modulith, Maven and Spring Boot Cloud Native Buildpacks. Run one Docker Compose deployment on tetsube with persistent checkouts and a shared Maven cache on /srv/data. Release with a CycloneDX SBOM and submit it to OWASP Dependency-Track following dashaun-cloud-core.
+
+The initial namespaces are GitHub dashaun-group, dashaun-cloud and dashaun-ai, and GitLab dashaun-live. DaShaun authorized hourly automatic merges and releases for those namespaces after successful verification. Use a temporary CF space in the configured verification org. Keep builds and tests pinned to the verified Git revision and apply provider branch protections. Never commit credentials.
+
+The definition of done is a verified Compose service with hourly Advisor proposal, verification and release jobs, status on change requests, and repeatable service releases. No deadline was specified. Live deployment needs deployment credentials supplied through local configuration.

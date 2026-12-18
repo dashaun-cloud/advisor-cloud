@@ -1,0 +1,202 @@
+package cloud.dashaun.advisor.repository;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.stereotype.Component;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import static cloud.dashaun.advisor.repository.Repository.Forge.GITHUB;
+
+@Component
+public class ForgeApi {
+
+    public static final String TITLE_PREFIX = "[Advisor Cloud]";
+    private final CloudProperties properties;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+    private final JsonMapper json = new JsonMapper();
+
+    public record Proposal(int number, String branch, String head, String base) {
+    }
+
+    private record Response(int code, String body) {
+    }
+
+    ForgeApi(CloudProperties properties) {
+        this.properties = properties;
+    }
+
+    public List<Repository> repositories(Repository.Forge forge, String namespace) {
+        boolean github = forge == GITHUB;
+        String path = github ? "/orgs/" + encode(namespace) + "/repos?type=all"
+                : "/groups/" + encode(namespace) + "/projects?include_subgroups=true&with_shared=false";
+        return list(forge, path).stream()
+                .filter(item -> !item.path("archived").asBoolean())
+                .filter(item -> item.hasNonNull("default_branch"))
+                .map(item -> new Repository(forge, item.path(github ? "full_name" : "path_with_namespace").asString(),
+                        item.path("default_branch").asString()))
+                .filter(repo -> repo.slug().regionMatches(true, 0, namespace + "/", 0, namespace.length() + 1))
+                .toList();
+    }
+
+    public List<Proposal> proposals(Repository repo, String branch) {
+        boolean github = repo.forge() == GITHUB;
+        String path = project(repo) + (github ? "/pulls?state=open&head=" + encode(repo.slug().split("/")[0] + ":" + branch)
+                : "/merge_requests?state=opened&source_branch=" + encode(branch));
+        var proposals = new ArrayList<Proposal>();
+        for (JsonNode item : list(repo.forge(), path)) {
+            if (!item.path("title").asString().startsWith(TITLE_PREFIX)) {
+                continue;
+            }
+            if (github && repo.slug().equalsIgnoreCase(item.path("head").path("repo").path("full_name").asString())) {
+                proposals.add(new Proposal(item.path("number").asInt(), item.path("head").path("ref").asString(),
+                        item.path("head").path("sha").asString(), item.path("base").path("ref").asString()));
+            }
+            if (!github && item.path("source_project_id").asLong(-1) == item.path("target_project_id").asLong(-2)) {
+                proposals.add(new Proposal(item.path("iid").asInt(), item.path("source_branch").asString(),
+                        item.path("sha").asString(), item.path("target_branch").asString()));
+            }
+        }
+        return proposals;
+    }
+
+    public void propose(Repository repo, String branch) {
+        String title = TITLE_PREFIX + " Spring Application Advisor changes";
+        String body = "Advisor Verify will build this change, deploy it to an ephemeral Cloud Foundry space, "
+                + "and report the test results here.";
+        if (repo.forge() == GITHUB) {
+            send(repo, "POST", "/pulls", Map.of("head", branch, "base", repo.defaultBranch(), "title", title, "body", body));
+        }
+        else {
+            send(repo, "POST", "/merge_requests", Map.of("source_branch", branch, "target_branch", repo.defaultBranch(),
+                    "title", title, "description", body));
+        }
+    }
+
+    public long comment(Repository repo, int id, Long previousComment, String body) {
+        boolean github = repo.forge() == GITHUB;
+        String path = github ? "/issues/" + id + "/comments" : "/merge_requests/" + id + "/notes";
+        if (previousComment != null) {
+            String edit = github ? "/issues/comments/" + previousComment : path + "/" + previousComment;
+            Response response = request(repo.forge(), github ? "PATCH" : "PUT", project(repo) + edit, Map.of("body", body));
+            if (response.code() != 404) {
+                return parse(response, "Update verification comment").path("id").asLong();
+            }
+        }
+        return send(repo, "POST", path, Map.of("body", body)).path("id").asLong();
+    }
+
+    public void status(Repository repo, String sha, boolean passed) {
+        boolean github = repo.forge() == GITHUB;
+        String state = passed ? "success" : github ? "failure" : "failed";
+        String description = passed ? "Cloud Foundry verification passed" : "Cloud Foundry verification failed";
+        send(repo, "POST", "/statuses/" + sha, Map.of("state", state, github ? "context" : "name",
+                "advisor-cloud/verify", "description", description));
+    }
+
+    public boolean merge(Repository repo, Proposal proposal) {
+        boolean github = repo.forge() == GITHUB;
+        String path = (github ? "/pulls/" : "/merge_requests/") + proposal.number() + "/merge";
+        var fields = github ? Map.of("sha", proposal.head(), "merge_method", "squash")
+                : Map.of("sha", proposal.head(), "squash", true, "should_remove_source_branch", false);
+        Response response = request(repo.forge(), "PUT", project(repo) + path, fields);
+        if (List.of(403, 405, 409, 422).contains(response.code())) {
+            return false;
+        }
+        JsonNode result = parse(response, "Merge verified change");
+        return github ? result.path("merged").asBoolean() : "merged".equals(result.path("state").asString());
+    }
+
+    public String latestRelease(Repository repo) {
+        boolean github = repo.forge() == GITHUB;
+        String path = project(repo) + (github ? "/releases/latest" : "/releases/permalink/latest");
+        Response response = request(repo.forge(), "GET", path, null);
+        return response.code() == 404 ? null : parse(response, "Get latest release").path("tag_name").asString();
+    }
+
+    public void release(Repository repo, String tag, String sha) {
+        boolean github = repo.forge() == GITHUB;
+        String path = github ? "/releases/tags/" + encode(tag) : "/releases/" + encode(tag);
+        Response existing = request(repo.forge(), "GET", project(repo) + path, null);
+        if (existing.code() != 404) {
+            parse(existing, "Get release by tag");
+            return;
+        }
+        String message = "Cloud Foundry verification passed for " + sha + ".";
+        send(repo, "POST", "/releases", github ? Map.of("tag_name", tag, "target_commitish", sha, "name", tag,
+                "body", message, "generate_release_notes", true)
+                : Map.of("tag_name", tag, "ref", sha, "name", tag, "description", message));
+    }
+
+    private List<JsonNode> list(Repository.Forge forge, String path) {
+        var result = new ArrayList<JsonNode>();
+        String separator = path.contains("?") ? "&" : "?";
+        for (int page = 1; ; page++) {
+            JsonNode items = parse(request(forge, "GET", path + separator + "per_page=100&page=" + page, null),
+                    "List forge resources");
+            if (!items.isArray()) {
+                throw new IllegalStateException("Forge returned an invalid list response");
+            }
+            items.forEach(result::add);
+            if (items.size() < 100) {
+                return result;
+            }
+        }
+    }
+
+    private JsonNode send(Repository repo, String method, String path, Map<String, ?> body) {
+        return parse(request(repo.forge(), method, project(repo) + path, body), "Forge API " + method + " " + path);
+    }
+
+    private Response request(Repository.Forge forge, String method, String path, Map<String, ?> body) {
+        boolean github = forge == GITHUB;
+        String token = github ? properties.githubToken() : properties.gitlabToken();
+        if (token.isBlank()) {
+            throw new IllegalStateException(forge + " credentials are missing");
+        }
+        String base = github ? "https://api.github.com" : "https://gitlab.com/api/v4";
+        var request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(45))
+                .header(github ? "Authorization" : "PRIVATE-TOKEN", github ? "Bearer " + token : token)
+                .header("Accept", "application/json").header("Content-Type", "application/json")
+                .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+        try {
+            var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            return new Response(response.statusCode(), response.body());
+        }
+        catch (IOException e) {
+            throw new IllegalStateException(forge + " API unavailable", e);
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(forge + " API interrupted", e);
+        }
+    }
+
+    private JsonNode parse(Response response, String operation) {
+        if (response.code() < 200 || response.code() >= 300) {
+            throw new IllegalStateException(operation + " returned HTTP " + response.code());
+        }
+        return json.readTree(response.body());
+    }
+
+    private static String project(Repository repo) {
+        return repo.forge() == GITHUB ? "/repos/" + repo.slug() : "/projects/" + encode(repo.slug());
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
+}

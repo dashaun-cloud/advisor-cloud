@@ -1,0 +1,31 @@
+spring:
+  main:
+    web-application-type: none
+  task:
+    scheduling:
+      pool:
+        size: 3
+  ai:
+    openai:
+      base-url: ${ADVISOR_AI_URL:http://localhost:11434}
+      api-key: ${ADVISOR_AI_KEY:local}
+      chat:
+        options:
+          model: ${ADVISOR_AI_MODEL:qwen3.8-27b}
+
+advisor-cloud:
+  enabled: ${ADVISOR_CLOUD_ENABLED:false}
+  merge: ${ADVISOR_CLOUD_MERGE:true}
+  release: ${ADVISOR_CLOUD_RELEASE:true}
+  data: ${ADVISOR_CLOUD_DATA:/data}
+  maven-home: ${ADVISOR_MAVEN_HOME:/home/cnb/.m2}
+  github-token: ${GH_TOKEN:}
+  gitlab-token: ${GITLAB_TOKEN:}
+  github-orgs: dashaun-group,dashaun-cloud,dashaun-ai
+  gitlab-groups: dashaun-live
+  cf-org: ${ADVISOR_CF_ORG:}
+  cf-api: ${ADVISOR_CF_API:}
+  cf-config: ${ADVISOR_CF_CONFIG:/run/advisor/cf/config.json}
+  advisor-cron: '0 0 * * * *'
+  verify-cron: '0 5 * * * *'
+  traffic-cron: '0 15 * * * *'
