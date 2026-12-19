@@ -1,6 +1,22 @@
 # Advisor Cloud
 
-Advisor Cloud is a Spring Boot 4.2.1 service with Spring Modulith, Spring AI 2.1.1 and Spring AI Agent 0.8.1. It manages GitHub organizations `dashaun-group`, `dashaun-cloud`, and `dashaun-ai` and GitLab group `dashaun-live`, including its subgroups.
+![Java](https://img.shields.io/badge/Java-25-blue)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2.1-6DB33F)
+![Spring Modulith](https://img.shields.io/badge/Spring%20Modulith-2.2.0-6DB33F)
+![Spring AI](https://img.shields.io/badge/Spring%20AI-2.1.1-6DB33F)
+![Cloud Foundry](https://img.shields.io/badge/Cloud%20Foundry-TAS-2c80e8)
+![SLSA](https://img.shields.io/badge/SLSA-Build%20Level%203-brightgreen)
+![License](https://img.shields.io/badge/License-Apache%202.0-blue)
+
+## What is Advisor Cloud?
+
+Advisor Cloud is a self-hosted Spring Boot service that continuously proposes, verifies, and publishes Spring framework upgrades across a fleet of GitHub and GitLab repositories. It watches the GitHub organizations `dashaun-group`, `dashaun-cloud`, and `dashaun-ai` and the GitLab group `dashaun-live` (including subgroups), runs Spring Application Advisor to open dependency changes, tests each change in an ephemeral Cloud Foundry space, and merges and releases only what passes.
+
+The service is built on Spring Boot 4.2.1, Spring Modulith 2.2.0, Spring AI 2.1.1 and Spring AI Agent 0.8.1. Releases are built to [SLSA Build Level 3](https://slsa.dev/spec/v1.0/levels) with signed provenance and a CycloneDX SBOM submitted to OWASP Dependency-Track.
+
+## How does Advisor Cloud work?
+
+### What jobs run on the hourly loop?
 
 | Job | UTC | Behavior |
 | --- | --- | --- |
@@ -8,9 +24,11 @@ Advisor Cloud is a Spring Boot 4.2.1 service with Spring Modulith, Spring AI 2.1
 | Advisor verify | Every hour at :05 | Builds the tracked change against its current target, deploys it with `cf push` to a temporary space, runs integration and smoke tests, and updates the PR or MR with the results and commit status. |
 | Traffic cop | Every hour at :15 | Checks each `main` against the latest published release. When the commits differ, runs the available unit, integration, smoke, and end-to-end tests with a temporary CF deployment. Publishes a release for the tested SHA after the checks pass. |
 
+### How does it decide what to merge?
+
 The GitHub or GitLab merge call checks the verified head SHA. The service also fetches the target immediately before merging. Use each forge's up-to-date or merged-results branch protection for a server-side target check. Traffic cop starts at `v0.1.0` for repositories without releases and increments the patch number of an existing stable semantic version. A tag collision or a release tag outside `main` history stops publication for that repository.
 
-## Build and run on tetsube
+## How do I build and run Advisor Cloud on tetsube?
 
 Build on an ARM64 Docker daemon with a Java 25 Liberica build JDK. The runtime tools layer includes Maven, Git, curl, and the native ARM64 Cloud Foundry CLI. The Tanzu Maven plugin resolves Application Advisor from the configured Maven repositories when needed.
 
@@ -42,7 +60,7 @@ docker compose logs -f advisor-cloud
 
 Set `ADVISOR_CLOUD_ENABLED=false` to pause all jobs, `ADVISOR_CLOUD_MERGE=false` to pause merges, or `ADVISOR_CLOUD_RELEASE=false` to pause releases. The provided deployment template enables all three.
 
-## Repository tests and deployment
+## How are repository tests and deployment run?
 
 Verification uses the root Maven build or Gradle wrapper. Maven runs `package` before deployment, then `verify` after deployment. A Maven profile named `integration`, `smoke`, or `e2e` supplies the corresponding suite when declared in the root POM. Gradle builds with `assemble test` and uses detected tasks with those names or the `Test` suffix. Repositories can provide `ci/unit.sh`, `ci/integration.sh`, `ci/smoke.sh`, and `ci/e2e.sh`. Deployed suites get `BASE_URL` and `ADVISOR_APP_URL`. A repository without a smoke suite must pass the HTTP health probe at `/actuator/health` or the configured health path.
 
@@ -58,6 +76,20 @@ A non-Java project may provide `manifest=ci/manifest-advisor.yml` and the same t
 
 ## Advisor Cloud releases
 
-Push a `vMAJOR.MINOR.PATCH` tag to trigger the [release workflow](.github/workflows/release.yml), which calls the central isolated SLSA Build Level 3 reusable workflow (`dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1`). CI builds the matching JAR against the tetsube Nexus mirror over Tailscale, verifies that the embedded CycloneDX SBOM matches, signs SLSA build provenance and SBOM attestations in an isolated signing job, publishes the JAR privately to `maven-releases` on tetsube Nexus, publishes only the SBOM, VEX files, Sigstore provenance bundle, and `SHA256SUMS` to the public GitHub Release, and submits the SBOM to OWASP Dependency-Track as `advisor-cloud`. Verify a released JAR from Nexus with `scripts/verify-provenance.sh v0.1.0`. The default Dependency-Track endpoint is `https://dependencytrack.dashaun.cloud`. Set the `DTRACK_API_KEY` Actions secret at the repository level or share it with this repository from the organization. The upload key needs `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD`. Use an Actions variable named `DTRACK_URL` to override the endpoint.
+Push a `vMAJOR.MINOR.PATCH` tag to trigger the [release workflow](.github/workflows/release.yml), which calls the central isolated SLSA Build Level 3 reusable workflow (`dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1`).
+
+CI builds the matching JAR against the tetsube Nexus mirror over Tailscale, verifies that the embedded CycloneDX SBOM matches, signs SLSA build provenance and SBOM attestations in an isolated signing job, publishes the JAR privately to `maven-releases` on tetsube Nexus, publishes only the SBOM, VEX files, Sigstore provenance bundle, and `SHA256SUMS` to the public GitHub Release, and submits the SBOM to OWASP Dependency-Track as `advisor-cloud`.
+
+### How do I verify a release?
+
+Verify a released JAR from Nexus with `scripts/verify-provenance.sh v0.1.0`. The script checks both the SLSA build provenance and the CycloneDX SBOM attestation against the signer workflow `dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml` on GitHub-hosted runners. The default Dependency-Track endpoint is `https://dependencytrack.dashaun.cloud`.
+
+### How do I configure Dependency-Track?
+
+Set the `DTRACK_API_KEY` Actions secret at the repository level or share it with this repository from the organization. The upload key needs `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD`. Use an Actions variable named `DTRACK_URL` to override the endpoint.
+
+### About the SLSA badge
+
+The `SLSA Build Level 3` badge in this README is a static label. The SLSA project ships no live, verified README badge, and shields.io does not expose one. It is a declaration, not an attestation: the actual proof of SLSA Level 3 for a given artifact is the signed provenance you verify with `scripts/verify-provenance.sh` and the "Verified" marker GitHub's Artifact Attestations attaches to the release assets.
 
 The public Advisor Verify Loop repository supplied the Spring Boot JAR inspection logic. Its Apache 2.0 license is included.
