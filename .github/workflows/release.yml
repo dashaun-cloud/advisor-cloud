@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   release:
-    uses: dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1
+    uses: dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1.1
     permissions:
       contents: write
       id-token: write
@@ -31,7 +31,6 @@ jobs:
       tag: ${{ inputs.tag || github.ref_name }}
       java-version: "25"
       version-mode: revision
-      nexus-url: ${{ vars.NEXUS_URL || 'http://100.126.251.110:8081' }}
       nexus-release-repo: ${{ vars.NEXUS_RELEASE_REPO || 'maven-releases' }}
-      dtrack-url: ${{ vars.DTRACK_URL || 'https://dependencytrack.dashaun.cloud' }}
+      dtrack-url: ${{ vars.DTRACK_URL || 'https://dependencycheck.dashaun.cloud' }}
     secrets: inherit
