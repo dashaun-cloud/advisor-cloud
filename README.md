@@ -82,7 +82,7 @@ CI builds the matching JAR against the tetsube Nexus mirror over Tailscale, veri
 
 ### How do I verify a release?
 
-Verify a released JAR from Nexus with `scripts/verify-provenance.sh v0.1.0`. The script checks both the SLSA build provenance and the CycloneDX SBOM attestation against the signer workflow `dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml` on GitHub-hosted runners. The default Dependency-Track endpoint is `https://dependencytrack.dashaun.cloud`.
+Verify a released JAR from Nexus with `scripts/verify-provenance.sh v0.1.0`. The script checks both the SLSA build provenance and the CycloneDX SBOM attestation against the signer workflow `dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml` on GitHub-hosted runners. The default Dependency-Track endpoint is `https://dependencycheck.dashaun.cloud`.
 
 ### How do I configure Dependency-Track?
 
