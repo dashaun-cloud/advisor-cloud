@@ -20,7 +20,7 @@ The service is built on Spring Boot 4.2.1, Spring Modulith 2.2.0, Spring AI 2.1.
 
 | Job | UTC | Behavior |
 | --- | --- | --- |
-| Advisor loop | Every hour at :00 | Runs Application Advisor for Maven and Gradle repositories. Opens tracked PRs and MRs. A Spring AI Agent reviews verification outcomes and approves merges. The service reports any reason it holds a change. |
+| Advisor loop | Every hour at :00 | Runs Application Advisor for Maven and Gradle repositories. Proposes one upgrade step at a time, and patches only when no upgrade step remains. Opens tracked PRs and MRs. A Spring AI Agent reviews verification outcomes and approves merges. The service reports any reason it holds a change. |
 | Advisor verify | Every hour at :05 | Builds the tracked change against its current target, deploys it with `cf push` to a temporary space, runs integration and smoke tests, and updates the PR or MR with the results and commit status. |
 | Traffic cop | Every hour at :15 | Checks each `main` against the latest published release. When the commits differ, runs the available unit, integration, smoke, and end-to-end tests with a temporary CF deployment. Publishes a release for the tested SHA after the checks pass. |
 

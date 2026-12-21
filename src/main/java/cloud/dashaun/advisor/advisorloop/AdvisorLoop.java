@@ -82,8 +82,10 @@ class AdvisorLoop implements Job {
         if (!ApplicationAdvisor.supported(workspace.checkout())) {
             return;
         }
-        advisor.apply(workspace.checkout());
-        git.commitChanges(workspace);
+        advisor.apply(workspace.checkout(), () -> {
+            git.commitChanges(workspace);
+            return !base.equals(git.head(workspace));
+        });
         String head = git.head(workspace);
         if (!base.equals(head)) {
             String branch = "advisor-cloud/" + head;
