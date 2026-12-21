@@ -26,6 +26,12 @@ services:
         target: /data
         bind:
           create_host_path: false
+      # The Advisor CLI and Maven use the passwd home directory and ignore HOME.
+      - type: bind
+        source: ${ADVISOR_DISK_MOUNT:-/srv/data/advisor-cloud}/home
+        target: /home/cnb
+        bind:
+          create_host_path: false
       - type: bind
         source: ${ADVISOR_CF_CONFIG_FILE:-./ops-local/cf/config.json}
         target: /run/advisor/cf/config.json
