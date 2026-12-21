@@ -1,0 +1,7 @@
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /
+    ignore:
+      # patch apply proposes 0.0.2, which is older than the 1.x version Spring Modulith needs.
+      - dependency-name: "com.tngtech.archunit:archunit"
