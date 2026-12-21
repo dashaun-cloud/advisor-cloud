@@ -1,7 +1,10 @@
 name: Release
 
-# Push a tag like v0.1.0. Delegates to the central isolated SLSA Build Level 3
-# reusable workflow in dashaun-cloud/.github.
+# The Advisor Cloud traffic cop pushes the release tag (vX.Y.Z) after it
+# verifies main. Delegates to the central isolated SLSA Build Level 3 reusable
+# workflow in dashaun-cloud/.github, which also builds the service image with
+# bin/build-image (Paketo Java plus the runtime tools buildpack) and publishes
+# it to GHCR. deploy.yml ships that image to kintsugi afterwards.
 on:
   push:
     tags:
@@ -21,7 +24,7 @@ concurrency:
 
 jobs:
   release:
-    uses: dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1.2
+    uses: dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1.4
     permissions:
       contents: write
       id-token: write
@@ -33,4 +36,11 @@ jobs:
       version-mode: revision
       nexus-release-repo: ${{ vars.NEXUS_RELEASE_REPO || 'maven-releases' }}
       dtrack-url: ${{ vars.DTRACK_URL || 'https://dependencytrack.dashaun.cloud' }}
+      build-oci-image: true
+      # kintsugi is x86_64. bin/build-image always names the image
+      # advisor-cloud:local, so tag it as the release image.
+      oci-build-command: >-
+        ADVISOR_ARCH=amd64 ./bin/build-image -B -s "${MAVEN_SETTINGS}"
+        -Drevision="${VERSION}" -DskipTests
+        && docker tag advisor-cloud:local "${IMAGE}"
     secrets: inherit
