@@ -1,0 +1,36 @@
+name: deploy
+
+# Deploys each successful release to kintsugi's Compose deployment through the
+# central verified Compose deploy workflow, with no human approval gate.
+# Agents redeploy or roll forward with: gh workflow run deploy -f tag=vX.Y.Z
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to deploy, for example v0.1.2"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  deploy:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v')) }}
+    uses: dashaun-cloud/.github/.github/workflows/compose-deploy-verified.yml@v1.4
+    permissions:
+      contents: read
+      attestations: read
+      packages: read
+    with:
+      tag: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      environment: production
+      host: 100.105.149.44
+      ssh-user: dashaun
+      app: advisor-cloud
+      platform: linux/amd64
+      target-name: kintsugi
+      dtrack-url: ${{ vars.DTRACK_URL || 'https://dependencytrack.dashaun.cloud' }}
+    secrets: inherit
