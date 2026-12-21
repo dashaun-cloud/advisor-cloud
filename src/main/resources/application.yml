@@ -29,3 +29,13 @@ advisor-cloud:
   advisor-cron: '0 0 * * * *'
   verify-cron: '0 5 * * * *'
   traffic-cron: '0 15 * * * *'
+  run: ${ADVISOR_CLOUD_RUN:}
+---
+spring:
+  config:
+    activate:
+      on-profile: run-now
+advisor-cloud:
+  advisor-cron: '-'
+  verify-cron: '-'
+  traffic-cron: '-'

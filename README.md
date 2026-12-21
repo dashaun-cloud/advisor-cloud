@@ -39,7 +39,7 @@ Build on an ARM64 Docker daemon with a Java 25 Liberica build JDK. The runtime t
 
 `bin/build-image` packages the CLI layer and invokes `spring-boot:build-image`. You can also build with `./mvnw spring-boot:build-image -Dspring-boot.build-image.imagePlatform=linux/arm64` after running `./bin/package-tools`. To build from another ARM64 Docker host, use `docker save advisor-cloud:local` and load the image on tetsube.
 
-On tetsube, copy `compose.yaml`, `.env.example`, and `bin/prepare-disk` to the deployment directory. Run `./bin/prepare-disk`. It checks the `/srv/data` mount and assigns the application directories to the buildpack image's runtime user.
+On tetsube, copy `compose.yaml`, `.env.example`, `bin/prepare-disk`, and `bin/run-now` to the deployment directory. Run `./bin/prepare-disk`. It checks the `/srv/data` mount and assigns the application directories to the buildpack image's runtime user.
 
 | Host path | Contents |
 | --- | --- |
@@ -59,6 +59,19 @@ docker compose logs -f advisor-cloud
 ```
 
 Set `ADVISOR_CLOUD_ENABLED=false` to pause all jobs, `ADVISOR_CLOUD_MERGE=false` to pause merges, or `ADVISOR_CLOUD_RELEASE=false` to pause releases. The provided deployment template enables all three.
+
+### How do I run a job without waiting for the hour?
+
+Run `bin/run-now` in the deployment directory with one or more of `loop`, `verify`, and `traffic`. Jobs run in the order given.
+
+```bash
+./bin/run-now loop
+./bin/run-now loop verify loop
+```
+
+The second example proposes changes, verifies them, and then merges the ones that passed, because the Advisor loop performs the merges. Each command starts a temporary container from the service image with the same `.env`, streams its log, and exits when the jobs finish. The hourly service can keep running: per-repository locks make either side skip a repository the other is working on, and the log names each skipped repository.
+
+A manual run works while `ADVISOR_CLOUD_ENABLED=false` and still follows `ADVISOR_CLOUD_MERGE` and `ADVISOR_CLOUD_RELEASE`. Failures in individual repositories are logged as warnings and do not change the exit code.
 
 ## How are repository tests and deployment run?
 

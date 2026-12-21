@@ -6,6 +6,7 @@ import cloud.dashaun.advisor.repository.Fleet;
 import cloud.dashaun.advisor.repository.Fleet.Workspace;
 import cloud.dashaun.advisor.repository.ForgeApi;
 import cloud.dashaun.advisor.repository.GitWorkspace;
+import cloud.dashaun.advisor.repository.Job;
 import cloud.dashaun.advisor.repository.StateFiles;
 import cloud.dashaun.advisor.repository.TrackedChange;
 
@@ -18,7 +19,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 @ConditionalOnProperty(prefix = "advisor-cloud", name = "enabled", havingValue = "true")
-class AdvisorLoop {
+class AdvisorLoop implements Job {
 
     private final Fleet fleet;
     private final ForgeApi forge;
@@ -44,8 +45,14 @@ class AdvisorLoop {
     record Decision(int number, String head, String text, long comment) {
     }
 
+    @Override
+    public String name() {
+        return "loop";
+    }
+
+    @Override
     @Scheduled(cron = "${advisor-cloud.advisor-cron}", zone = "UTC")
-    void run() {
+    public void run() {
         fleet.forEach("advisor-loop", this::process);
     }
 
