@@ -26,6 +26,9 @@ advisor-cloud:
   cf-org: ${ADVISOR_CF_ORG:}
   cf-api: ${ADVISOR_CF_API:}
   cf-config: ${ADVISOR_CF_CONFIG:/run/advisor/cf/config.json}
+  cf-username: ${ADVISOR_CF_USERNAME:}
+  cf-password: ${ADVISOR_CF_PASSWORD:}
+  cf-skip-ssl-validation: ${ADVISOR_CF_SKIP_SSL_VALIDATION:false}
   advisor-cron: '0 0 * * * *'
   verify-cron: '0 5 * * * *'
   traffic-cron: '0 15 * * * *'
