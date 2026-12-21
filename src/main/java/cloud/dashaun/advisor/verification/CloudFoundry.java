@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -75,6 +76,10 @@ class CloudFoundry {
             throw new IllegalStateException("Configure the Cloud Foundry API and verification org");
         }
         Path home = workspace.state().resolve("cf-home");
+        if (properties.cfLogin()) {
+            login(home);
+            return home;
+        }
         Path config = home.resolve(".cf/config.json");
         try {
             var target = new JsonMapper().readTree(Files.readString(properties.cfConfig())).path("Target").asString();
@@ -88,6 +93,31 @@ class CloudFoundry {
             throw new UncheckedIOException("Could not seed private Cloud Foundry CLI state", e);
         }
         return home;
+    }
+
+    // Log in again for each space: refresh tokens in a copied CLI config expire.
+    private void login(Path home) {
+        if (properties.cfPassword() == null || properties.cfPassword().isBlank()) {
+            throw new IllegalStateException("Configure the Cloud Foundry password");
+        }
+        try {
+            Files.deleteIfExists(home.resolve(".cf/config.json"));
+            Files.createDirectories(home);
+        }
+        catch (IOException e) {
+            throw new UncheckedIOException("Could not reset private Cloud Foundry CLI state", e);
+        }
+        var api = new ArrayList<>(List.of("cf", "api", properties.cfApi()));
+        if (properties.cfSkipSslValidation()) {
+            api.add("--skip-ssl-validation");
+        }
+        var env = Map.of("CF_HOME", home.toString(), "CF_COLOR", "false");
+        commands.run(home, env, Duration.ofMinutes(2), api).require("cf api");
+        // The password stays out of the command line.
+        var auth = new HashMap<>(env);
+        auth.put("CF_USERNAME", properties.cfUsername());
+        auth.put("CF_PASSWORD", properties.cfPassword());
+        commands.run(home, auth, Duration.ofMinutes(2), List.of("cf", "auth")).require("cf auth");
     }
 
     private static String normalize(String url) {
