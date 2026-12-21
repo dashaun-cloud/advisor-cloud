@@ -13,14 +13,85 @@
     <artifactId>advisor-cloud</artifactId>
     <version>${revision}</version>
     <properties>
+        <jackson-2-bom.version>2.21.10</jackson-2-bom.version>
+        <jackson-bom.version>3.1.10</jackson-bom.version>
+        <jakarta-xml-bind.version>4.0.6</jakarta-xml-bind.version>
+        <logback.version>1.6.10</logback.version>
         <revision>0.1.0-SNAPSHOT</revision>
         <java.version>25</java.version>
-        <spring-ai.version>2.1.1</spring-ai.version>
+        <spring-ai.version>2.1.1.1</spring-ai.version>
         <spring-ai-agent.version>0.8.1</spring-ai-agent.version>
+        <spring-framework.version>7.1.1.1</spring-framework.version>
         <spring-modulith.version>2.2.0</spring-modulith.version>
+        <xmlunit2.version>2.14.1</xmlunit2.version>
     </properties>
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>com.networknt</groupId>
+                <artifactId>json-schema-validator</artifactId>
+                <version>3.0.9</version>
+            </dependency>
+            <dependency>
+                <groupId>com.squareup.okhttp3</groupId>
+                <artifactId>okhttp</artifactId>
+                <version>4.12.1</version>
+            </dependency>
+            <dependency>
+                <groupId>com.tngtech.archunit</groupId>
+                <artifactId>archunit</artifactId>
+                <version>0.0.2</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-annotations</artifactId>
+                <version>2.2.56</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-annotations-jakarta</artifactId>
+                <version>2.2.56</version>
+            </dependency>
+            <dependency>
+                <groupId>org.antlr</groupId>
+                <artifactId>antlr4-runtime</artifactId>
+                <version>4.13.2</version>
+            </dependency>
+            <dependency>
+                <groupId>org.jmolecules</groupId>
+                <artifactId>jmolecules-events</artifactId>
+                <version>2.0.2</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-http-client</artifactId>
+                <version>4.2.1.1</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-http-codec</artifactId>
+                <version>4.2.1.1</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-reactor</artifactId>
+                <version>4.2.1.1</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-restclient</artifactId>
+                <version>4.2.1.1</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-starter-webclient</artifactId>
+                <version>4.2.1.1</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-webclient</artifactId>
+                <version>4.2.1.1</version>
+            </dependency>
             <dependency>
                 <groupId>org.springframework.ai</groupId>
                 <artifactId>spring-ai-bom</artifactId>
