@@ -28,7 +28,7 @@ The service is built on Spring Boot 4.2.1, Spring Modulith 2.2.0, Spring AI 2.1.
 
 The GitHub or GitLab merge call checks the verified head SHA. The service also fetches the target immediately before merging. Use each forge's up-to-date or merged-results branch protection for a server-side target check. Traffic cop starts at `v0.1.0` for repositories without releases and increments the patch number of an existing stable semantic version. A tag collision or a release tag outside `main` history stops publication for that repository.
 
-## How do I build and run Advisor Cloud on amd-halo?
+## How do I build and run Advisor Cloud on kintsugi?
 
 The deployment host must be x86_64 because Broadcom publishes no Application Advisor CLI for Linux ARM64. Build with a Java 25 Liberica build JDK and set `ADVISOR_ARCH` to the host architecture (`amd64`, or `arm64` by default). The runtime tools layer includes Maven, Git, curl, and the native Cloud Foundry CLI. The Tanzu Maven plugin resolves Application Advisor from the configured Maven repositories when needed.
 
@@ -39,19 +39,21 @@ ADVISOR_ARCH=amd64 ./bin/build-image
 
 `bin/build-image` packages the CLI layer and invokes `spring-boot:build-image`. Run the amd64 build on an x86_64 Docker or Podman host: unpacking the tools layer fails under Docker Desktop's x86 emulation on an ARM64 Mac. Transfer an image built elsewhere with `docker save advisor-cloud:local` and `docker load`.
 
-On amd-halo, copy `compose.yaml`, `.env.example`, `bin/prepare-disk`, and `bin/run-now` to the deployment directory. Run `./bin/prepare-disk`. It checks the `/srv/data` mount and assigns the application directories to the buildpack image's runtime user.
+In the deployment directory, copy `compose.yaml`, `.env.example`, `bin/prepare-disk`, and `bin/run-now` to the deployment directory. Run `./bin/prepare-disk`. It checks the `/srv/data` mount and assigns the application directories to the buildpack image's runtime user.
 
-amd-halo runs rootless Podman and has no separate `/srv/data` mount, so create the directories through the user namespace instead of running `bin/prepare-disk`:
+kintsugi runs Advisor Cloud on rootless Docker from `~/advisor-cloud`, without a separate `/srv/data` mount. Set `ADVISOR_DISK_MOUNT` to an absolute path such as `/home/dashaun/advisor-cloud/data` and give the image's runtime user (1002:1001) ownership from inside a container instead of running `bin/prepare-disk`:
 
 ```bash
-sudo install -d -o "$USER" -g "$USER" -m 0755 /opt/advisor-cloud /srv/data /srv/data/advisor-cloud
-podman unshare install -d -m 0750 -o 1002 -g 1001 /srv/data/advisor-cloud/home /srv/data/advisor-cloud/home/.m2
-podman unshare chown 1002:1001 /srv/data/advisor-cloud
+mkdir -p ~/advisor-cloud/data
+docker run --rm -u 0 --entrypoint bash -v ~/advisor-cloud/data:/d advisor-cloud:local \
+  -c 'install -d -m 0750 -o 1002 -g 1001 /d/home /d/home/.m2 && chown 1002:1001 /d'
 ```
 
-Install `systemd/advisor-cloud.service` in `~/.config/systemd/user/` and enable it with `systemctl --user enable --now advisor-cloud` so the service starts at boot. The user needs lingering enabled.
+The rootless Docker service and user lingering must be enabled so the `unless-stopped` policy restarts the service at boot.
 
-`ADVISOR_MEMORY_LIMIT` caps each container, including the temporary ones from `bin/run-now`. `ADVISOR_OOM_SCORE_ADJ=1000` makes the kernel stop Advisor Cloud before the model server when memory runs out.
+The Advisor Maven plugin stops a CLI call after 15 minutes, which a cold Maven cache can exceed. Set `<timeoutSeconds>1440</timeoutSeconds>` in an active profile in the shared `settings.xml`.
+
+`ADVISOR_MEMORY_LIMIT` caps each container, including the temporary ones from `bin/run-now`. `ADVISOR_OOM_SCORE_ADJ=1000` makes the kernel stop Advisor Cloud before other services when memory runs out. Check the host's free memory first, especially if it also serves models: a memory guard can stop a model server long before the kernel runs out.
 
 | Host path | Contents |
 | --- | --- |
