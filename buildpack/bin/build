@@ -4,7 +4,7 @@ layers_dir=$1
 bundle_dir=$(cd "$(dirname "$0")/.." && pwd)
 layer="$layers_dir/tools"
 mkdir -p "$layer"
-tar -xf "$bundle_dir/linux-arm64.tar" -C "$layer"
+tar -xf "$bundle_dir/tools.tar" -C "$layer"
 cat > "$layers_dir/tools.toml" <<'TOML'
 [types]
 launch = true

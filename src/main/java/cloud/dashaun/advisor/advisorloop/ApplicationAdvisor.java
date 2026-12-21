@@ -17,7 +17,8 @@ import org.springframework.stereotype.Component;
 class ApplicationAdvisor {
 
     private static final String GOAL = "com.vmware.tanzu.spring:tanzu-spring-maven-plugin:1.0.2:advisor";
-    private static final Set<String> NO_CHANGES = Set.of("no upgrade plans available", "no patch plans available",
+    private static final Set<String> NO_CHANGES = Set.of("no upgrade plans available",
+            "no upgrade plans for the provided build configuration", "no patch plans available",
             "no patches available", "no updates available");
 
     private final BuildTools tools;

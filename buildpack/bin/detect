@@ -1,3 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-test "$(uname -m)" = aarch64
+case "$(uname -m)" in
+  aarch64) arch=arm64 ;;
+  x86_64) arch=amd64 ;;
+  *) exit 100 ;;
+esac
+test "$(cat "$(dirname "$0")/../arch")" = "$arch"

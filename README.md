@@ -28,18 +28,30 @@ The service is built on Spring Boot 4.2.1, Spring Modulith 2.2.0, Spring AI 2.1.
 
 The GitHub or GitLab merge call checks the verified head SHA. The service also fetches the target immediately before merging. Use each forge's up-to-date or merged-results branch protection for a server-side target check. Traffic cop starts at `v0.1.0` for repositories without releases and increments the patch number of an existing stable semantic version. A tag collision or a release tag outside `main` history stops publication for that repository.
 
-## How do I build and run Advisor Cloud on tetsube?
+## How do I build and run Advisor Cloud on amd-halo?
 
-Build on an ARM64 Docker daemon with a Java 25 Liberica build JDK. The runtime tools layer includes Maven, Git, curl, and the native ARM64 Cloud Foundry CLI. The Tanzu Maven plugin resolves Application Advisor from the configured Maven repositories when needed.
+The deployment host must be x86_64 because Broadcom publishes no Application Advisor CLI for Linux ARM64. Build with a Java 25 Liberica build JDK and set `ADVISOR_ARCH` to the host architecture (`amd64`, or `arm64` by default). The runtime tools layer includes Maven, Git, curl, and the native Cloud Foundry CLI. The Tanzu Maven plugin resolves Application Advisor from the configured Maven repositories when needed.
 
 ```bash
 ./mvnw clean verify
-./bin/build-image
+ADVISOR_ARCH=amd64 ./bin/build-image
 ```
 
-`bin/build-image` packages the CLI layer and invokes `spring-boot:build-image`. You can also build with `./mvnw spring-boot:build-image -Dspring-boot.build-image.imagePlatform=linux/arm64` after running `./bin/package-tools`. To build from another ARM64 Docker host, use `docker save advisor-cloud:local` and load the image on tetsube.
+`bin/build-image` packages the CLI layer and invokes `spring-boot:build-image`. Run the amd64 build on an x86_64 Docker or Podman host: unpacking the tools layer fails under Docker Desktop's x86 emulation on an ARM64 Mac. Transfer an image built elsewhere with `docker save advisor-cloud:local` and `docker load`.
 
-On tetsube, copy `compose.yaml`, `.env.example`, `bin/prepare-disk`, and `bin/run-now` to the deployment directory. Run `./bin/prepare-disk`. It checks the `/srv/data` mount and assigns the application directories to the buildpack image's runtime user.
+On amd-halo, copy `compose.yaml`, `.env.example`, `bin/prepare-disk`, and `bin/run-now` to the deployment directory. Run `./bin/prepare-disk`. It checks the `/srv/data` mount and assigns the application directories to the buildpack image's runtime user.
+
+amd-halo runs rootless Podman and has no separate `/srv/data` mount, so create the directories through the user namespace instead of running `bin/prepare-disk`:
+
+```bash
+sudo install -d -o "$USER" -g "$USER" -m 0755 /opt/advisor-cloud /srv/data /srv/data/advisor-cloud
+podman unshare install -d -m 0750 -o 1002 -g 1001 /srv/data/advisor-cloud/home /srv/data/advisor-cloud/home/.m2
+podman unshare chown 1002:1001 /srv/data/advisor-cloud
+```
+
+Install `systemd/advisor-cloud.service` in `~/.config/systemd/user/` and enable it with `systemctl --user enable --now advisor-cloud` so the service starts at boot. The user needs lingering enabled.
+
+`ADVISOR_MEMORY_LIMIT` caps each container, including the temporary ones from `bin/run-now`. `ADVISOR_OOM_SCORE_ADJ=1000` makes the kernel stop Advisor Cloud before the model server when memory runs out.
 
 | Host path | Contents |
 | --- | --- |
