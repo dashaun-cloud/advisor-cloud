@@ -9,6 +9,7 @@ import cloud.dashaun.advisor.repository.Fleet;
 import cloud.dashaun.advisor.repository.Fleet.Workspace;
 import cloud.dashaun.advisor.repository.ForgeApi;
 import cloud.dashaun.advisor.repository.GitWorkspace;
+import cloud.dashaun.advisor.repository.Job;
 import cloud.dashaun.advisor.repository.StateFiles;
 import cloud.dashaun.advisor.verification.Verification;
 import org.slf4j.Logger;
@@ -19,7 +20,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 @ConditionalOnProperty(prefix = "advisor-cloud", name = "enabled", havingValue = "true")
-class TrafficCop {
+class TrafficCop implements Job {
 
     private static final Logger log = LoggerFactory.getLogger(TrafficCop.class);
     private static final Pattern VERSION = Pattern.compile("v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)");
@@ -40,8 +41,14 @@ class TrafficCop {
     record Pending(String tag, String sha) {
     }
 
+    @Override
+    public String name() {
+        return "traffic";
+    }
+
+    @Override
     @Scheduled(cron = "${advisor-cloud.traffic-cron}", zone = "UTC")
-    void run() {
+    public void run() {
         fleet.forEach("traffic-cop", this::inspect);
     }
 

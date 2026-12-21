@@ -58,14 +58,18 @@ public class Fleet {
             Files.createDirectories(state);
             try (var channel = FileChannel.open(state.resolve("lock"), StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE); var lock = channel.tryLock()) {
-                if (lock != null) {
+                if (lock == null) {
+                    log.info("{} skipped busy repository {}", job, repository.slug());
+                }
+                else {
+                    log.info("{} checking {}", job, repository.slug());
                     work.accept(new Workspace(repository, properties.data().resolve("checkouts").resolve(relative),
                             state));
                 }
             }
         }
         catch (OverlappingFileLockException ignored) {
-            log.debug("{} deferred busy repository {}", job, repository.slug());
+            log.info("{} skipped busy repository {}", job, repository.slug());
         }
         catch (IOException | RuntimeException e) {
             log.warn("{} failed for {}: {}", job, repository.slug(), e.getMessage());

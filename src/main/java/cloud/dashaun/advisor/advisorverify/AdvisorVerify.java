@@ -6,6 +6,7 @@ import cloud.dashaun.advisor.repository.Fleet;
 import cloud.dashaun.advisor.repository.Fleet.Workspace;
 import cloud.dashaun.advisor.repository.ForgeApi;
 import cloud.dashaun.advisor.repository.GitWorkspace;
+import cloud.dashaun.advisor.repository.Job;
 import cloud.dashaun.advisor.repository.StateFiles;
 import cloud.dashaun.advisor.repository.TrackedChange;
 import cloud.dashaun.advisor.verification.Verdict;
@@ -17,7 +18,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 @ConditionalOnProperty(prefix = "advisor-cloud", name = "enabled", havingValue = "true")
-class AdvisorVerify {
+class AdvisorVerify implements Job {
 
     private final Fleet fleet;
     private final ForgeApi forge;
@@ -31,8 +32,14 @@ class AdvisorVerify {
         this.verification = verification;
     }
 
+    @Override
+    public String name() {
+        return "verify";
+    }
+
+    @Override
     @Scheduled(cron = "${advisor-cloud.verify-cron}", zone = "UTC")
-    void run() {
+    public void run() {
         fleet.forEach("advisor-verify", this::verify);
     }
 

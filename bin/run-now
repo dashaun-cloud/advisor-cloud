@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ $# -eq 0 ]; then
+  echo "Usage: $0 {loop|verify|traffic}..." >&2
+  exit 2
+fi
+for job in "$@"; do
+  case "$job" in
+    loop|verify|traffic) ;;
+    *) echo "Unknown job '$job'. Use loop, verify, or traffic." >&2; exit 2 ;;
+  esac
+done
+jobs=$(IFS=,; echo "$*")
+exec docker compose run --rm --no-deps \
+  -e SPRING_PROFILES_ACTIVE=run-now \
+  -e ADVISOR_CLOUD_ENABLED=true \
+  -e ADVISOR_CLOUD_RUN="$jobs" \
+  advisor-cloud
