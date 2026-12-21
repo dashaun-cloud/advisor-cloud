@@ -2,4 +2,4 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ./bin/package-tools
-./mvnw -B spring-boot:build-image -Dspring-boot.build-image.imagePlatform=linux/arm64 "$@"
+./mvnw -B spring-boot:build-image -Dspring-boot.build-image.imagePlatform="linux/${ADVISOR_ARCH:-arm64}" "$@"

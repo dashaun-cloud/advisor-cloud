@@ -1,7 +1,9 @@
 services:
   advisor-cloud:
     image: ${ADVISOR_CLOUD_IMAGE:-advisor-cloud:local}
-    platform: linux/arm64
+    platform: linux/${ADVISOR_ARCH:-arm64}
+    mem_limit: ${ADVISOR_MEMORY_LIMIT:-0}
+    oom_score_adj: ${ADVISOR_OOM_SCORE_ADJ:-0}
     restart: unless-stopped
     init: true
     read_only: true
