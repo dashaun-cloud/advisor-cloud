@@ -5,6 +5,10 @@ spring:
     scheduling:
       pool:
         size: 3
+      # Running jobs finish before the service stops. Keep this below stop_grace_period in compose.yaml.
+      shutdown:
+        await-termination: true
+        await-termination-period: 110m
   ai:
     openai:
       base-url: ${ADVISOR_AI_URL:http://localhost:11434/v1}

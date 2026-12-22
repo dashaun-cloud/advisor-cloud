@@ -129,6 +129,8 @@ docker compose up -d
 docker compose logs -f advisor-cloud
 ```
 
+When the service is asked to stop, for example because a deploy replaces it, running jobs finish and no new ones start. That can take as long as the jobs do, and `stop_grace_period` in `compose.yaml` ends it after two hours. Docker reads that value from the container it stops, so a change applies from the deploy after the next one. Use `docker compose stop -t 30 advisor-cloud` to stop sooner. The next run cleans up a temporary space that was left behind.
+
 Set `ADVISOR_CLOUD_ENABLED=false` to pause all jobs, `ADVISOR_CLOUD_MERGE=false` to pause merges, or `ADVISOR_CLOUD_RELEASE=false` to pause releases. The provided deployment template enables all three.
 
 ### How do I run a job without waiting for the hour?
@@ -140,7 +142,7 @@ Run `bin/run-now` in the deployment directory with one or more of `loop`, `verif
 ./bin/run-now loop verify promote
 ```
 
-The second example proposes changes, tests them, and then merges and releases what passed. Each command starts a temporary container from the service image with the same `.env`, streams its log, and exits when the jobs finish. The hourly service can keep running: per-repository locks make either side skip a repository the other is working on, and the log names each skipped repository.
+The second example proposes changes, tests them, and then merges and releases what passed. Each command starts a temporary container from the service image with the same `.env`, streams its log, and exits when the jobs finish. The hourly service can keep running: per-repository locks keep both sides off the same repository. Advisor loop and Advisor verify skip a busy repository. Advisor promote handles the others first and then waits up to 30 minutes for the busy ones. The log names each repository it waits for or skips.
 
 A manual run works while `ADVISOR_CLOUD_ENABLED=false` and still follows `ADVISOR_CLOUD_MERGE` and `ADVISOR_CLOUD_RELEASE`. Failures in individual repositories are logged as warnings and do not change the exit code.
 

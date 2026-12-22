@@ -2,6 +2,7 @@ package cloud.dashaun.advisor.advisorpromote;
 
 import java.math.BigInteger;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.regex.Pattern;
 
 import cloud.dashaun.advisor.repository.CloudProperties;
@@ -24,6 +25,8 @@ class AdvisorPromote implements Job {
 
     private static final Logger log = LoggerFactory.getLogger(AdvisorPromote.class);
     private static final Pattern VERSION = Pattern.compile("v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)");
+    // Advisor Verify starts ten minutes earlier and can still be testing a repository.
+    private static final Duration PATIENCE = Duration.ofMinutes(30);
     private final Fleet fleet;
     private final ForgeApi forge;
     private final GitWorkspace git;
@@ -54,7 +57,7 @@ class AdvisorPromote implements Job {
     @Override
     @Scheduled(cron = "${advisor-cloud.promote-cron}", zone = "UTC")
     public void run() {
-        fleet.forEach("advisor-promote", this::patrol);
+        fleet.forEach("advisor-promote", PATIENCE, this::patrol);
     }
 
     private void patrol(Workspace workspace) {
