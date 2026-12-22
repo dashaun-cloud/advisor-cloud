@@ -64,35 +64,35 @@ class AdvisorVerifyTest {
         when(git.branch(workspace, "main")).thenReturn("base");
         when(git.branch(workspace, "upgrade")).thenReturn("head");
         when(git.ancestor(any(), any(), any())).thenReturn(true);
-        when(verification.run(workspace, false)).thenReturn(PASSED);
+        when(verification.run(workspace, "head", false)).thenReturn(PASSED);
     }
 
     @Test
     void withdrawsTheResultAndTestsAgainWhenTheTargetMoves() {
         verify.run();
         verify.run();
-        verify(verification, times(1)).run(workspace, false);
+        verify(verification, times(1)).run(workspace, "head", false);
 
         when(git.branch(workspace, "main")).thenReturn("moved");
         verify.run();
         var order = inOrder(forge, verification);
         order.verify(forge).pending(repository, "head", "moved");
-        order.verify(verification).run(workspace, false);
+        order.verify(verification).run(workspace, "head", false);
         order.verify(forge).status(repository, "head", true);
         assertThat(VerificationRecord.read(workspace, 1).matches(1, "head", "moved")).isTrue();
     }
 
     @Test
     void stopsRepeatingAFailureUntilACommitChanges() {
-        when(verification.run(workspace, false)).thenReturn(FAILED);
+        when(verification.run(workspace, "head", false)).thenReturn(FAILED);
         for (int i = 0; i < 5; i++) {
             verify.run();
         }
-        verify(verification, times(3)).run(workspace, false);
+        verify(verification, times(3)).run(workspace, "head", false);
 
         when(git.branch(workspace, "main")).thenReturn("moved");
         verify.run();
-        verify(verification, times(4)).run(workspace, false);
+        verify(verification, times(4)).run(workspace, "head", false);
     }
 
     @Test
@@ -101,12 +101,22 @@ class AdvisorVerifyTest {
                 "{\"number\":1,\"head\":\"head\",\"base\":\"base\",\"commentId\":9,\"verdict\":{\"stages\":[]}}");
         verify.run();
         verify(forge).comment(eq(repository), eq(1), eq(9L), any());
-        verify(verification).run(workspace, false);
+        verify(verification).run(workspace, "head", false);
+    }
+
+    @Test
+    void countsNoAttemptWhenTheVerificationHasNoResultYet() {
+        when(verification.run(workspace, "head", false)).thenThrow(new IllegalStateException("no result"));
+        verify.run();
+        verify(forge).pending(repository, "head", "base");
+        verify(forge, never()).status(any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+        assertThat(VerificationRecord.read(workspace, 1)).isNull();
     }
 
     @Test
     void testsOtherPullRequestsOnlyWhenEnabledAndNeverForks() {
         when(git.branch(workspace, "feature")).thenReturn("other");
+        when(verification.run(workspace, "other", false)).thenReturn(PASSED);
         when(pullRequests.open(repository)).thenReturn(List.of(pr(2, "org/project"), pr(3, "fork/project")));
         verify.run();
         verify(forge, never()).status(repository, "other", true);

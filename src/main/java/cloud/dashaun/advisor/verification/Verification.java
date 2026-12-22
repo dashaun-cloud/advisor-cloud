@@ -22,36 +22,57 @@ import org.springframework.stereotype.Component;
 @Component
 public class Verification {
 
+    private static final Pattern SERVICE = Pattern.compile("([a-z0-9][a-z0-9-]*):([a-z0-9][a-z0-9-]*):([a-z0-9][a-z0-9-]{0,49})");
     private final BuildTools tools;
     private final CloudFoundry cf;
     private final JarInspector jars;
+    private final ActionsCheck checks;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
-    Verification(BuildTools tools, CloudFoundry cf, JarInspector jars) {
+    Verification(BuildTools tools, CloudFoundry cf, JarInspector jars, ActionsCheck checks) {
         this.tools = tools;
         this.cf = cf;
         this.jars = jars;
+        this.checks = checks;
     }
 
     public void cleanUpInterruptedDeployment(Workspace workspace) {
         cf.cleanup(workspace);
     }
 
-    public Verdict run(Workspace workspace, boolean release) {
+    /**
+     * @param commit the pushed commit under test. The checkout can also contain a merge with the target branch.
+     */
+    public Verdict run(Workspace workspace, String commit, boolean release) {
         var stages = new ArrayList<Stage>();
         Path root = workspace.checkout();
         String running = "Prepare";
         try {
             var spec = spec(root);
+            String check = spec.getProperty("tests-check", "").strip();
+            var services = services(spec.getProperty("services", ""));
+            if (!check.isEmpty()) {
+                running = "Tests";
+                checks.require(workspace.repository(), commit, check);
+                stages.add(passed("Tests", "GitHub Actions check " + check));
+            }
             boolean maven = BuildTools.maven(root);
             boolean gradle = !maven && BuildTools.gradle(root);
             String gradleTasks = gradle ? tools.gradle(root, Map.of(), "tasks", "--all").require("List Gradle tasks") : "";
             running = "Build";
-            if (maven) {
+            if (!check.isEmpty() && maven) {
+                tools.maven(root, Map.of(), "package", "-DskipTests").require("Maven package");
+                stages.add(passed("Build", "Maven package, tests ran in GitHub Actions"));
+            }
+            else if (maven) {
                 tools.maven(root, Map.of(), "package").require("Maven package and unit tests");
                 stages.add(passed("Build and unit tests", "Maven package"));
             }
-            if (gradle) {
+            if (!check.isEmpty() && gradle) {
+                tools.gradle(root, Map.of(), "assemble").require("Gradle assemble");
+                stages.add(passed("Build", "Gradle assemble, tests ran in GitHub Actions"));
+            }
+            else if (gradle) {
                 tools.gradle(root, Map.of(), "assemble", "test").require("Gradle assemble and unit tests");
                 stages.add(passed("Build and unit tests", "Gradle assemble and test"));
             }
@@ -73,13 +94,15 @@ public class Verification {
             }
             try (var deployment = cf.open(workspace)) {
                 boolean web = !"false".equalsIgnoreCase(spec.getProperty("web", "true").strip());
-                URI url = deployment.push(artifact, manifest, java, web);
+                URI url = deployment.push(artifact, manifest, java, web, services);
                 stages.add(passed("Deploy", "Cloud Foundry app started"));
                 Map<String, String> environment = web
                         ? Map.of("BASE_URL", url.toString(), "ADVISOR_APP_URL", url.toString()) : Map.of();
 
                 running = "Integration";
-                suites(root, "integration", maven, gradleTasks, environment, stages);
+                // Without a profile, "integration" is Maven's verify, which would repeat the tests of the check.
+                suites(root, "integration", maven && (check.isEmpty() || profile(root, "integration")), gradleTasks,
+                        environment, stages);
                 running = "Smoke";
                 if (!suites(root, "smoke", maven, gradleTasks, environment, stages)) {
                     if (web) {
@@ -93,6 +116,9 @@ public class Verification {
                 }
                 running = "Clean up";
             }
+        }
+        catch (ActionsCheck.NoResult e) {
+            throw e;
         }
         catch (RuntimeException e) {
             stages.add(new Stage(running, "failed", summary(e)));
@@ -170,6 +196,22 @@ public class Verification {
             }
         }
         return settings;
+    }
+
+    /** Parses {@code offering:plan:name} entries, separated by commas. */
+    static List<CloudFoundry.Service> services(String value) {
+        var result = new ArrayList<CloudFoundry.Service>();
+        for (String entry : value.split(",")) {
+            if (entry.isBlank()) {
+                continue;
+            }
+            var parts = SERVICE.matcher(entry.strip());
+            if (!parts.matches() || result.size() == 3) {
+                throw new IllegalStateException("Invalid services");
+            }
+            result.add(new CloudFoundry.Service(parts.group(1), parts.group(2), parts.group(3)));
+        }
+        return List.copyOf(result);
     }
 
     private Path findArtifact(Path root) {

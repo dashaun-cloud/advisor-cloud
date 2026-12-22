@@ -51,7 +51,7 @@ class AdvisorPromoteTest {
             return null;
         }).when(fleet).forEach(eq("advisor-promote"), any());
         when(properties.release()).thenReturn(true);
-        when(verification.run(workspace, true)).thenReturn(new Verdict(List.of(
+        when(verification.run(eq(workspace), any(), eq(true))).thenReturn(new Verdict(List.of(
                 new Verdict.Stage("Deploy", "passed", ""), new Verdict.Stage("Smoke", "passed", ""))));
     }
 
@@ -73,7 +73,7 @@ class AdvisorPromoteTest {
     @Test
     void leavesMainUntaggedWhenVerificationFails() {
         when(git.branch(workspace, "main")).thenReturn("candidate");
-        when(verification.run(workspace, true)).thenReturn(new Verdict(List.of(new Verdict.Stage("Smoke", "failed", ""))));
+        when(verification.run(eq(workspace), any(), eq(true))).thenReturn(new Verdict(List.of(new Verdict.Stage("Smoke", "failed", ""))));
         advisorPromote.run();
         verify(git, never()).pushTag(any(), any(), any());
     }

@@ -126,6 +126,20 @@ public class PullRequestApi {
                 .toList();
     }
 
+    /** The newest result of a check that GitHub Actions itself reported for the commit, or null without one. */
+    public CheckState actionsCheck(Repository repo, String commit, String name) {
+        CheckState result = null;
+        for (JsonNode run : read(repo, "/commits/" + commit + "/check-runs?filter=latest&per_page=100&check_name="
+                + encode(name), "Get check").path("check_runs")) {
+            if ("github-actions".equals(run.path("app").path("slug").asString(""))) {
+                CheckState state = "completed".equals(run.path("status").asString())
+                        ? conclusion(run.path("conclusion").asString("")) : CheckState.PENDING;
+                result = result == null ? state : worst(result, state);
+            }
+        }
+        return result;
+    }
+
     private Set<String> requiredChecks(Repository repo, String branch) {
         var required = new TreeSet<String>();
         read(repo, "/branches/" + encode(branch), "Get base branch").path("protection").path("required_status_checks")

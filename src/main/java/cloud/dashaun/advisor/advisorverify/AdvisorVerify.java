@@ -107,7 +107,7 @@ class AdvisorVerify implements Job {
         forge.pending(repo, proposal.head(), base);
         git.checkout(workspace, proposal.head());
         Verdict result = git.ancestor(workspace, base, proposal.head()) || git.mergeForTest(workspace, base)
-                ? verification.run(workspace, false)
+                ? verification.run(workspace, proposal.head(), false)
                 : new Verdict(List.of(new Verdict.Stage("Merge candidate", "failed", "The target branch has conflicts")));
         int attempts = sameCommits && last.attempts() != null ? last.attempts() + 1 : 1;
         String report = "### Advisor Verify\n\nHead `" + proposal.head() + "` tested against target `"

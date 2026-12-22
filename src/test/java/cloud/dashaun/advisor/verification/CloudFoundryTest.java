@@ -72,12 +72,57 @@ class CloudFoundryTest {
             };
         });
         var deployment = new CloudFoundry(properties("advisor-cloud", "secret", true), commands).open(workspace());
-        assertThatThrownBy(() -> deployment.push(null, null, "11", true))
+        assertThatThrownBy(() -> deployment.push(null, null, "11", true, List.of()))
             .hasMessage("cf start failed: the application exited with status 137");
 
         assertThat(runs).contains(List.of("cf", "set-env", "verify", "EUREKA_CLIENT_REGISTERWITHEUREKA", "false"),
                 List.of("cf", "set-env", "verify", "EUREKA_CLIENT_FETCHREGISTRY", "false"));
         assertThat(state.resolve("cf-failure.log")).content().contains("FAILED", "Exit status 137");
+    }
+
+    @Test
+    void givesTheTestCopyItsOwnServicesAndDeletesThemBeforeTheSpace() {
+        String guid = "00000000-0000-0000-0000-000000000000";
+        when(commands.run(any(), any(), any(Duration.class), any())).thenAnswer(call -> {
+            List<String> args = call.getArgument(3);
+            runs.add(args);
+            return new Commands.Result(0, switch (args.get(1)) {
+                case "app", "space" -> guid;
+                case "curl" -> args.get(3).endsWith("/routes") ? "{\"resources\":[{\"url\":\"verify.example\"}]}"
+                        : "{\"resources\":[{\"name\":\"db\"}]}";
+                default -> "";
+            });
+        });
+        var cf = new CloudFoundry(properties("advisor-cloud", "secret", true), commands);
+        cf.open(workspace()).push(null, null, "25", true, List.of(new CloudFoundry.Service("postgresql", "dev", "db")));
+        // A restarted service only has the state file.
+        runs.clear();
+        cf.cleanup(workspace());
+
+        var names = runs.stream().map(args -> args.get(1)).toList();
+        assertThat(names).containsSubsequence("target", "delete", "delete-service", "delete-space");
+        assertThat(runs).contains(List.of("cf", "delete-service", "db", "-f", "--wait"));
+        assertThat(state.resolve("cf-space.json")).doesNotExist();
+    }
+
+    @Test
+    void createsServicesBeforeThePushAndBindsThemBeforeTheStart() {
+        answer(0);
+        var deployment = new CloudFoundry(properties("advisor-cloud", "secret", true), commands).open(workspace());
+        assertThatThrownBy(() -> deployment.push(null, null, "", true,
+                List.of(new CloudFoundry.Service("postgresql", "dev", "db")))).hasMessageContaining("GUID");
+        assertThat(runs.stream().map(args -> args.get(1)).toList())
+            .containsSubsequence("create-service", "push", "bind-service", "start");
+    }
+
+    @Test
+    void cleansUpASpaceRecordedByAnOlderVersion() throws Exception {
+        answer(0);
+        String name = "advisor-00000000-0000-0000-0000-000000000000";
+        java.nio.file.Files.writeString(state.resolve("cf-space.json"),
+                "{\"name\":\"" + name + "\",\"org\":\"advisor-cloud\",\"api\":\"" + API + "\"}");
+        new CloudFoundry(properties("advisor-cloud", "secret", true), commands).cleanup(workspace());
+        assertThat(runs.getLast()).containsSequence("delete-space", name);
     }
 
     @Test
