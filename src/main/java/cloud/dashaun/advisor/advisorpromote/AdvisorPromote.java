@@ -99,7 +99,7 @@ class AdvisorPromote implements Job {
         }
 
         git.checkout(workspace, main);
-        var verdict = verification.run(workspace, true);
+        var verdict = verification.run(workspace, main, true);
         StateFiles.write(workspace.state().resolve("promote-verdict.json"), verdict);
         if (!verdict.passed()) {
             log.warn("Release verification failed for {} at {}", workspace.repository().slug(), main);

@@ -46,6 +46,17 @@ class PullRequestApiTest {
     }
 
     @Test
+    void readsOnlyChecksThatGitHubActionsReported() {
+        respond("/check-runs", 200, """
+                {"check_runs":[{"name":"test","status":"completed","conclusion":"success","app":{"slug":"other"}}]}""");
+        assertThat(api.actionsCheck(repository, "head", "test")).isNull();
+        respond("/check-runs", 200, """
+                {"check_runs":[{"name":"test","status":"completed","conclusion":"success","app":{"slug":"github-actions"}},
+                {"name":"test","status":"queued","conclusion":null,"app":{"slug":"github-actions"}}]}""");
+        assertThat(api.actionsCheck(repository, "head", "test")).isEqualTo(CheckState.PENDING);
+    }
+
+    @Test
     void reportsAMissingRequiredCheckAsPending() {
         respond("/branches/main", 200, """
                 {"protection":{"required_status_checks":{"contexts":["advisor-cloud/verify"]}}}""");

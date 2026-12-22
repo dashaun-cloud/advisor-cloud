@@ -38,14 +38,18 @@ class CloudFoundry {
         this.commands = commands;
     }
 
-    record Space(String name, String org, String api) {
+    /** @param services whether the space can contain service instances. Older state files do not have it. */
+    record Space(String name, String org, String api, Boolean services) {
+    }
+
+    record Service(String offering, String plan, String name) {
     }
 
     Deployment open(Workspace workspace) {
         cleanup(workspace);
         Path state = workspace.state().resolve("cf-space.json");
         Path home = seed(workspace);
-        Space space = new Space("advisor-" + UUID.randomUUID(), properties.cfOrg(), properties.cfApi());
+        Space space = new Space("advisor-" + UUID.randomUUID(), properties.cfOrg(), properties.cfApi(), false);
         var deployment = new Deployment(space, state, home);
         StateFiles.write(state, space);
         try {
@@ -144,7 +148,7 @@ class CloudFoundry {
 
     class Deployment implements AutoCloseable {
 
-        private final Space space;
+        private Space space;
         private final Path state;
         private final Path home;
 
@@ -157,7 +161,14 @@ class CloudFoundry {
         /**
          * Starts the app and returns its URL, or null for an app without an HTTP server.
          */
-        URI push(Path artifact, Path manifest, String javaVersion, boolean web) {
+        URI push(Path artifact, Path manifest, String javaVersion, boolean web, List<Service> services) {
+            if (!services.isEmpty()) {
+                space = new Space(space.name(), space.org(), space.api(), true);
+                StateFiles.write(state, space);
+            }
+            for (var service : services) {
+                run("create-service", service.offering(), service.plan(), service.name(), "--wait");
+            }
             var push = new ArrayList<>(List.of("push", "verify", "--no-start", "-t", "180"));
             push.addAll(web ? List.of("--random-route") : List.of("--no-route", "-u", "process"));
             if (artifact != null) {
@@ -167,6 +178,9 @@ class CloudFoundry {
                 push.addAll(List.of("-f", manifest.toAbsolutePath().toString()));
             }
             run(push.toArray(String[]::new));
+            for (var service : services) {
+                run("bind-service", "verify", service.name(), "--wait");
+            }
             if (!javaVersion.isBlank()) {
                 run("set-env", "verify", "JBP_CONFIG_OPEN_JDK_JRE", "{ jre: { version: " + javaVersion + ".+ } }");
                 run("set-env", "verify", "BP_JVM_VERSION", javaVersion);
@@ -230,6 +244,22 @@ class CloudFoundry {
             }
         }
 
+        /** Deleting a space fails while a broker still removes an instance, so that has to happen first. */
+        private void deleteServices() {
+            if (!cf("target", "-o", space.org(), "-s", space.name()).passed()) {
+                return; // The space is already gone, or deleting it reports the problem.
+            }
+            run("delete", "verify", "-f");
+            String guid = run("space", space.name(), "--guid").strip();
+            if (!guid.matches("[0-9a-fA-F-]{36}")) {
+                throw new IllegalStateException("Cloud Foundry did not return the verification space GUID");
+            }
+            for (var service : new JsonMapper().readTree(run("curl", "-f", "/v3/service_instances?space_guids=" + guid))
+                    .path("resources")) {
+                run("delete-service", service.path("name").asString(), "-f", "--wait");
+            }
+        }
+
         private String run(String... args) {
             return cf(args).require("cf " + args[0]);
         }
@@ -243,6 +273,9 @@ class CloudFoundry {
 
         @Override
         public void close() {
+            if (Boolean.TRUE.equals(space.services())) {
+                deleteServices();
+            }
             run("delete-space", space.name(), "-o", space.org(), "-f");
             try {
                 Files.deleteIfExists(state);

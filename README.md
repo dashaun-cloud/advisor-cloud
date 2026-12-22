@@ -159,13 +159,23 @@ web=true
 
 Set `web=false` for an app without an HTTP server. It gets no route, and the smoke test checks that the process keeps running. Maven's `verify` counts as the integration stage even when the repository has no integration tests.
 
+Tests that need Docker, such as Testcontainers suites, cannot run in the service container. Let a GitHub Actions job run them and name its check:
+
+```properties
+tests-check=test
+services=postgresql:dev:my-app-db
+```
+
+- `tests-check` is the check name of a GitHub Actions job that runs the complete test suite, for example `./mvnw verify`, on pull requests and on pushes to `main`. Advisor Cloud requires it to pass for the exact commit and then only builds the JAR. It waits up to 10 minutes for a running check and asks again in the next run when there is no result. On a pull request, GitHub tests a merge with the target branch as it was at the last push, and `main` is checked again before each release.
+- `services` lists up to three `offering:plan:name` entries, separated by commas. Advisor Cloud creates them in the temporary space, binds them to the test copy, and deletes them with it.
+
 Every test copy runs with Eureka registration and registry fetch turned off, so it never joins a production registry. When `cf start` fails, the reason is in the report and the full app log is in `cf-failure.log` in the repository's state directory.
 
 A non-Java project may provide `manifest=ci/manifest-advisor.yml` and the same test scripts. The manifest must define a single app named `verify`, allow a random temporary route, and use dependencies available inside the ephemeral space. A missing deployable artifact or manifest blocks release.
 
 ## Advisor Cloud releases
 
-Advisor Promote releases Advisor Cloud like every other repository: after it verifies a new `main` commit, it pushes the next `vMAJOR.MINOR.PATCH` tag. The tag triggers the [release workflow](.github/workflows/release.yml), which calls the central isolated SLSA Build Level 3 reusable workflow (`dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1.4`).
+Advisor Promote releases Advisor Cloud like every other repository: after it verifies a new `main` commit, it pushes the next `vMAJOR.MINOR.PATCH` tag. The tag triggers the [release workflow](.github/workflows/release.yml), which calls the central isolated SLSA Build Level 3 reusable workflow (`dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1.6`).
 
 CI builds the matching JAR against the tetsube Nexus mirror over Tailscale, verifies that the embedded CycloneDX SBOM matches, signs SLSA build provenance and SBOM attestations in an isolated signing job, publishes the JAR privately to `maven-releases` on tetsube Nexus, publishes only the SBOM, VEX files, Sigstore provenance bundle, and `SHA256SUMS` to the public GitHub Release, and submits the SBOM to OWASP Dependency-Track as `advisor-cloud`. It also builds the amd64 service image with `bin/build-image`, pushes it to the private GHCR package `ghcr.io/dashaun-cloud/advisor-cloud`, and attests its digest.
 

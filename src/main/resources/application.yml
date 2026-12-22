@@ -63,6 +63,8 @@ advisor-cloud:
       - .github/workflows/**
       - .github/actions/**
       - "**/CODEOWNERS"
+      # Selects which check proves the tests and which services a test copy gets.
+      - "**/.advisor-cloud.properties"
       - "**/.mvn/**"
       - "**/mvnw*"
       - "**/gradlew*"
