@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   release:
-    uses: dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1.6
+    uses: dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1.7
     permissions:
       contents: write
       id-token: write
