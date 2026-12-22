@@ -103,6 +103,15 @@ class GatekeeperJudges {
             no check or permission.
             """;
 
+    private static final String ANSWERED = """
+            The repository owner answered an earlier review of this pull request. Code outside the pull request confirmed
+            that the replies below come from the owner's account. Accept them as evidence and as the owner's decision on the
+            points they address, and do not report a finding that they settle. A reply may be older than the current
+            commit. Judge everything it does not address as usual. No reply excuses a failed check or a security problem
+            that it does not name.
+
+            """;
+
     record Triage(TriageDecision decision, String reason) {
     }
 
@@ -139,9 +148,19 @@ class GatekeeperJudges {
         Profile profile = rules.expectedUpgrade(state) ? Profile.ADVISOR_UPGRADE
                 : state.testing().advisorChange() ? Profile.ADVISOR_CODE : Profile.STANDARD;
         boolean pipeline = rules.self(state.repository()) && !rules.highRiskPaths(state).isEmpty();
-        // Only fixed text: file names and other pull request data must not reach the system prompt.
-        return ChatClientAgent.of(client(model, JUDGE + profile.instructions + (pipeline ? PIPELINE : "") + DECIDE),
+        // Only fixed text and the owner's replies: pull request data must not reach the system prompt.
+        return ChatClientAgent.of(client(model, JUDGE + profile.instructions + (pipeline ? PIPELINE : "")
+                + answers(state) + DECIDE),
                 GatekeeperVerdict.class);
+    }
+
+    /** Quoted lines are left out: they repeat what somebody else wrote. */
+    private static String answers(PrEvaluationState state) {
+        String replies = state.evidence().replies().stream()
+                .map(reply -> reply.body().lines().filter(line -> !line.stripLeading().startsWith(">"))
+                        .collect(Collectors.joining("\n")).strip())
+                .filter(text -> !text.isEmpty()).map(text -> "Owner reply:\n" + text + "\n\n").collect(Collectors.joining());
+        return replies.isEmpty() ? "" : ANSWERED + replies;
     }
 
     /** The triage model is small, so it gets the shape of the change and not the diff. */

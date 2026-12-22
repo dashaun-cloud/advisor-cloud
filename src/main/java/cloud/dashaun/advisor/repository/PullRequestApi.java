@@ -55,6 +55,9 @@ public class PullRequestApi {
     public record Scan(ScanStatus status, String detail) {
     }
 
+    public record Reply(long id, String updated, String body) {
+    }
+
     public List<PullRequest> open(Repository repo) {
         return forge.list(GITHUB, project(repo) + "/pulls?state=open&base=" + encode(repo.defaultBranch())).stream()
                 .map(PullRequestApi::pullRequest).toList();
@@ -180,6 +183,19 @@ public class PullRequestApi {
     public boolean issueOpen(Repository repo, int number) {
         JsonNode issue = optional(repo, "/issues/" + number);
         return issue != null && "open".equals(issue.path("state").asString());
+    }
+
+    /** Comments that one person wrote on an issue, oldest first. */
+    public List<Reply> replies(Repository repo, int number, String author) {
+        return forge.list(GITHUB, project(repo) + "/issues/" + number + "/comments").stream()
+                .filter(comment -> author.equalsIgnoreCase(comment.path("user").path("login").asString("")))
+                .map(comment -> new Reply(comment.path("id").asLong(), comment.path("updated_at").asString(""),
+                        comment.path("body").asString("")))
+                .toList();
+    }
+
+    public void closeIssue(Repository repo, int number) {
+        forge.send(repo, "PATCH", "/issues/" + number, Map.of("state", "closed"));
     }
 
     public int openIssue(Repository repo, String title, String body, List<String> labels) {

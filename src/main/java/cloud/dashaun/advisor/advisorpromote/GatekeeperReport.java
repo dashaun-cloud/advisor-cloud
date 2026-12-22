@@ -38,8 +38,13 @@ final class GatekeeperReport {
                 .append("\n\n**Why it stopped**\n\n");
         state.escalationReasons().forEach(reason -> body.append("- ").append(inline(reason)).append('\n'));
         body.append('\n').append(verdicts(state, properties)).append(findings(state, true));
-        body.append("**Ways forward**\n\n")
-                .append("- Reduce the risk: split the work into smaller pull requests, or move the high-risk part into its own.\n")
+        body.append("**Ways forward**\n\n");
+        // Rules in code stopped the change before triage, and no reply lifts those.
+        if (state.triageDecision() != null) {
+            body.append("- Reply on this issue. The judges read the replies of @\u200b").append(properties.reviewer())
+                    .append(" and review the pull request again.\n");
+        }
+        body.append("- Reduce the risk: split the work into smaller pull requests, or move the high-risk part into its own.\n")
                 .append("- Take another approach: describe it here, then close the pull request.\n")
                 .append("- Push a fix to the pull request. New commits are evaluated on the next run.\n")
                 .append("- Review the pull request and merge it manually.\n");

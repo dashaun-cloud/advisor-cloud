@@ -7,6 +7,7 @@ import java.util.stream.Stream;
 import cloud.dashaun.advisor.repository.PullRequestApi.ChangedFile;
 import cloud.dashaun.advisor.repository.PullRequestApi.Check;
 import cloud.dashaun.advisor.repository.PullRequestApi.PullRequest;
+import cloud.dashaun.advisor.repository.PullRequestApi.Reply;
 import cloud.dashaun.advisor.repository.PullRequestApi.Scan;
 import cloud.dashaun.advisor.repository.Repository;
 import cloud.dashaun.advisor.verification.Verdict;
@@ -45,10 +46,12 @@ record PrEvaluationState(Repository repository, int prNumber, Testing testing, E
      * @param linesDeleted deleted lines, without lockfiles and generated SBOMs
      * @param unifiedDiff the diff, null when GitHub does not serve it
      * @param blastRadiusOverride whether the reviewer applied the override label
+     * @param replies what the reviewer wrote on the escalation issue
      */
     record Evidence(PullRequest pullRequest, List<ChangedFile> modifiedFiles, int filesCounted, int linesAdded,
             int linesDeleted, String linkedIssue, String repoStandards, String unifiedDiff, List<Check> ciChecks,
-            Scan qualityGateStatus, Scan sbomAndVexStatus, Scan secretScanStatus, boolean blastRadiusOverride) {
+            Scan qualityGateStatus, Scan sbomAndVexStatus, Scan secretScanStatus, boolean blastRadiusOverride,
+            List<Reply> replies) {
 
         String headSha() {
             return pullRequest.head();
