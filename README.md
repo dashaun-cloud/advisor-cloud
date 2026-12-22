@@ -24,7 +24,7 @@ The service is built on Spring Boot 4.2.1, Spring Modulith 2.2.0, Spring AI 2.1.
 | Advisor verify | Every hour at :05 | Builds each tracked change against its current target, deploys it with `cf push` to a temporary space, runs integration and smoke tests, and updates the PR or MR with the results and commit status. |
 | Advisor promote | Every hour at :15 | Checks the last deploy, then evaluates tested pull requests and merges at most one per repository. Checks each `main` against the latest published release. When the commits differ, runs the available unit, integration, smoke, and end-to-end tests with a temporary CF deployment. Publishes a release for the tested SHA after the checks pass. |
 
-A merge moves `main`, Advisor Promote tests and tags it, and the tag starts the release and deploy workflows. No step waits for a person.
+A merge moves `main`. Advisor Promote verifies and tags the release candidate, and the tag starts the release and deploy workflows. The standard production path uses automated checks. GitHub pull requests can still be escalated through issues, and GitLab merge requests are merged by a maintainer.
 
 ### How does it decide what to merge?
 
@@ -146,7 +146,7 @@ A manual run works while `ADVISOR_CLOUD_ENABLED=false` and still follows `ADVISO
 
 ## How are repository tests and deployment run?
 
-Verification uses the root Maven build or Gradle wrapper. Maven runs `package` before deployment, then `verify` after deployment. A Maven profile named `integration`, `smoke`, or `e2e` supplies the corresponding suite when declared in the root POM. Gradle builds with `assemble test` and uses detected tasks with those names or the `Test` suffix. Repositories can provide `ci/unit.sh`, `ci/integration.sh`, `ci/smoke.sh`, and `ci/e2e.sh`. Deployed suites get `BASE_URL` and `ADVISOR_APP_URL`. A repository without a smoke suite must pass the HTTP health probe at `/actuator/health` or the configured health path.
+The GitHub Actions test check and temporary service bindings described below are available on the default branch. Release and deployment status are tracked separately in [Actions](https://github.com/dashaun-cloud/advisor-cloud/actions). Verification uses the root Maven build or Gradle wrapper. Maven runs `package` before deployment, then `verify` after deployment. A Maven profile named `integration`, `smoke`, or `e2e` supplies the corresponding suite when declared in the root POM. Gradle builds with `assemble test` and uses detected tasks with those names or the `Test` suffix. Repositories can provide `ci/unit.sh`, `ci/integration.sh`, `ci/smoke.sh`, and `ci/e2e.sh`. Deployed suites get `BASE_URL` and `ADVISOR_APP_URL`. A repository without a smoke suite must pass the HTTP health probe at `/actuator/health` or the configured health path.
 
 The default deployment uses a single executable Spring Boot JAR from the build. For projects with a different layout, add `.advisor-cloud.properties` as needed.
 
