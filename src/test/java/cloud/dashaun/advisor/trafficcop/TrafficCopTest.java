@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -34,7 +35,8 @@ class TrafficCopTest {
     private final GitWorkspace git = mock(GitWorkspace.class);
     private final Verification verification = mock(Verification.class);
     private final CloudProperties properties = mock(CloudProperties.class);
-    private final TrafficCop trafficCop = new TrafficCop(fleet, forge, git, verification, properties);
+    private final PrGatekeeper gatekeeper = mock(PrGatekeeper.class);
+    private final TrafficCop trafficCop = new TrafficCop(fleet, forge, git, verification, properties, gatekeeper);
     private final Repository repository = new Repository(Repository.Forge.GITHUB, "org/project", "main");
 
     private Workspace workspace;
@@ -72,6 +74,14 @@ class TrafficCopTest {
         when(verification.run(workspace, true)).thenReturn(new Verdict(List.of(new Verdict.Stage("Smoke", "failed", ""))));
         trafficCop.run();
         verify(git, never()).pushTag(any(), any(), any());
+    }
+
+    @Test
+    void releasesWhenTheGatekeeperFails() {
+        when(git.branch(workspace, "main")).thenReturn("candidate");
+        doThrow(new IllegalStateException("GitHub is down")).when(gatekeeper).review(workspace);
+        trafficCop.run();
+        verify(git).pushTag(workspace, "v0.1.0", "candidate");
     }
 
     @Test

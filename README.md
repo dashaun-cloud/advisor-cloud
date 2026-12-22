@@ -22,11 +22,35 @@ The service is built on Spring Boot 4.2.1, Spring Modulith 2.2.0, Spring AI 2.1.
 | --- | --- | --- |
 | Advisor loop | Every hour at :00 | Runs Application Advisor for Maven and Gradle repositories. Proposes one upgrade step at a time, and patches only when no upgrade step remains. Opens tracked PRs and MRs. A Spring AI Agent reviews verification outcomes and approves merges. The service reports any reason it holds a change. |
 | Advisor verify | Every hour at :05 | Builds the tracked change against its current target, deploys it with `cf push` to a temporary space, runs integration and smoke tests, and updates the PR or MR with the results and commit status. |
-| Traffic cop | Every hour at :15 | Checks each `main` against the latest published release. When the commits differ, runs the available unit, integration, smoke, and end-to-end tests with a temporary CF deployment. Publishes a release for the tested SHA after the checks pass. |
+| Traffic cop | Every hour at :15 | Evaluates open pull requests when the gatekeeper is enabled. Checks each `main` against the latest published release. When the commits differ, runs the available unit, integration, smoke, and end-to-end tests with a temporary CF deployment. Publishes a release for the tested SHA after the checks pass. |
 
 ### How does it decide what to merge?
 
 The GitHub or GitLab merge call checks the verified head SHA. The service also fetches the target immediately before merging. Use each forge's up-to-date or merged-results branch protection for a server-side target check. Traffic cop starts at `v0.1.0` for repositories without releases and increments the patch number of an existing stable semantic version. A tag collision or a release tag outside `main` history stops publication for that repository.
+
+### How does the pull request gatekeeper work?
+
+With `ADVISOR_GATEKEEPER_ENABLED=true`, Traffic Cop evaluates open GitHub pull requests that target the default branch before it looks at releases. It skips drafts and the changes Advisor Cloud proposes, which Advisor Verify and Advisor Loop handle. GitLab merge requests are not evaluated.
+
+The evaluation is a Spring AI Agent graph:
+
+| Node | Behavior |
+| --- | --- |
+| `collectContextNode` | Reads the change, checks, scans, linked issue, and the `AGENTS.md` and `CONTRIBUTING.md` of the base commit. It never runs code from the pull request. |
+| `hardStopCheckNode` | Escalates forks, high-risk paths, more than 12 files or 500 added plus deleted lines, required checks that did not pass, an open secret alert, and an added dependency with an unmitigated critical or high CVE. No model is called. |
+| `triageNode` | `inkling-2-mini:latest` picks a standard review, a consensus review, or an escalation. Build file changes always get a consensus review, and so does everything when triage fails. |
+| `primaryJudgeNode` | `GLM-5.3-Flash` returns a structured verdict. |
+| `coJudgeNode` | `Qwen4-35B-A3B` judges independently for consensus reviews, medium risk, and approvals below 0.85 confidence. Disagreement escalates. |
+| `deterministicGateNode` | Checks both verdicts, then fetches the head SHA and required checks again. |
+| `mergeNode` | Comments on the pull request and squash merges it. |
+| `requestChangesNode` | Comments with the findings and does not merge. |
+| `humanInTheLoopNode` | Opens an issue that mentions the reviewer and leaves the pull request unchanged. The issue explains why the graph stopped and suggests ways to reduce the risk. Later escalations of the same pull request are added to that issue while it is open. |
+
+A pull request is evaluated again when its head, labels, or checks change. When the reviewer, `dashaun` by default, adds the `gatekeeper-size-override` label, the size limit no longer applies. The label has no effect when anyone else adds it.
+
+A judge can only approve what it has evidence for. The repository needs CI checks on pull requests, the dependency graph, secret scanning, and code scanning, and the pull request needs a linked issue (`Fixes #12`). Missing evidence leads to an escalation. A branch that requires `advisor-cloud/verify` also escalates every pull request, because Advisor Verify only reports that status on changes from Advisor Cloud.
+
+The limits, paths, labels, and reviewer are under `advisor-cloud.gatekeeper` in `application.yml`. The token needs to read checks, code scanning alerts, and secret scanning alerts, and to write issues, in addition to the permissions below. `ADVISOR_CLOUD_MERGE=false` keeps the evaluation and stops the merge.
 
 ## How do I build and run Advisor Cloud on kintsugi?
 
@@ -62,7 +86,7 @@ The Advisor Maven plugin stops a CLI call after 15 minutes, which a cold Maven c
 | `/srv/data/advisor-cloud/gradle` | Shared Gradle user home |
 | `/srv/data/advisor-cloud/state` | Repository locks, verification results, proposal and release state, and CF cleanup state |
 
-Configure a mode-0600 `.env` based on `.env.example`. Set the forge tokens, the dedicated CF verification org and API, and the local OpenAI-compatible model endpoint, model ID, and API key. The forge credentials need permission to discover repositories and create branches, changes, comments, statuses, tags, and releases. The CF account needs to create and delete spaces in the verification org, deploy temporary apps, and create marketplace services; Org Manager in a dedicated org covers this. Set `ADVISOR_CF_USERNAME` and `ADVISOR_CF_PASSWORD` for that account, and the service logs in again before each temporary space, so no token expires. Set `ADVISOR_CF_SKIP_SSL_VALIDATION=true` only for an API with a self-signed certificate on a private network. Without a username, the service copies the CF CLI config specified by `ADVISOR_CF_CONFIG_FILE` instead; the buildpack runtime user needs read access to it, and its refresh token expires. Compose mounts that file either way, so keep it present (`{}` is enough). Set the model URL to the endpoint base before `/v1`.
+Configure a mode-0600 `.env` based on `.env.example`. Set the forge tokens, the dedicated CF verification org and API, and the local OpenAI-compatible model endpoint, model ID, and API key. The forge credentials need permission to discover repositories and create branches, changes, comments, statuses, tags, and releases. The CF account needs to create and delete spaces in the verification org, deploy temporary apps, and create marketplace services; Org Manager in a dedicated org covers this. Set `ADVISOR_CF_USERNAME` and `ADVISOR_CF_PASSWORD` for that account, and the service logs in again before each temporary space, so no token expires. Set `ADVISOR_CF_SKIP_SSL_VALIDATION=true` only for an API with a self-signed certificate on a private network. Without a username, the service copies the CF CLI config specified by `ADVISOR_CF_CONFIG_FILE` instead; the buildpack runtime user needs read access to it, and its refresh token expires. Compose mounts that file either way, so keep it present (`{}` is enough). Include `/v1` in the model URL, as in `https://agentrouter.dashaun.ai/v1`.
 
 Put the repository and mirror settings that serve `com.vmware.tanzu.spring:tanzu-spring-maven-plugin:1.0.2` and its Advisor dependencies in `/srv/data/advisor-cloud/home/.m2/settings.xml`. All projects share that Maven repository. Configure repository-specific Maven toolchains and test prerequisites before enabling their jobs. The service executes build and test code from the configured namespaces, so configure only repositories whose build code is trusted.
 

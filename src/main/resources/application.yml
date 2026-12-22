@@ -7,7 +7,7 @@ spring:
         size: 3
   ai:
     openai:
-      base-url: ${ADVISOR_AI_URL:http://localhost:11434}
+      base-url: ${ADVISOR_AI_URL:http://localhost:11434/v1}
       api-key: ${ADVISOR_AI_KEY:local}
       chat:
         options:
@@ -33,6 +33,79 @@ advisor-cloud:
   verify-cron: '0 5 * * * *'
   traffic-cron: '0 15 * * * *'
   run: ${ADVISOR_CLOUD_RUN:}
+  gatekeeper:
+    enabled: ${ADVISOR_GATEKEEPER_ENABLED:false}
+    models:
+      triage: ${ADVISOR_TRIAGE_MODEL:inkling-2-mini:latest}
+      primary-judge: ${ADVISOR_JUDGE_MODEL:GLM-5.3-Flash}
+      co-judge: ${ADVISOR_CO_JUDGE_MODEL:Qwen4-35B-A3B}
+    model-timeout: 15m
+    # A MERGE below this confidence also needs the co-judge.
+    min-confidence: 0.85
+    max-files: 12
+    max-net-lines: 500
+    max-diff-chars: 400000
+    # Lifts the blast radius limit when the reviewer applies it to the pull request.
+    override-label: gatekeeper-size-override
+    escalation-label: needs-human-review
+    reviewer: dashaun
+    delete-branch: ${ADVISOR_GATEKEEPER_DELETE_BRANCH:false}
+    # Patterns ignore case. These always go to the reviewer.
+    high-risk-paths:
+      - .github/workflows/**
+      - .github/actions/**
+      - "**/CODEOWNERS"
+      - "**/.mvn/**"
+      - "**/mvnw*"
+      - "**/gradlew*"
+      - "**/gradle/wrapper/**"
+      - "**/*cosign*"
+      - "**/*sigstore*"
+      - "**/*provenance*"
+      - "**/*attest*"
+      - vex/**
+      - "**/security/**"
+      - "**/auth/**"
+      - "**/*security*"
+      - "**/*oauth*"
+      - "**/*authenticat*"
+      - "**/*authoriz*"
+      - "**/*oidc*"
+      - "**/*jwt*"
+      - "**/*rbac*"
+      - "**/*.cel"
+      - "**/*.tf"
+      - "**/*.tofu"
+      - "**/*.tfvars"
+      - "**/k8s/**"
+      - "**/kubernetes/**"
+      - "**/helm/**"
+      - "**/charts/**"
+      - "**/Chart.yaml"
+      - "**/manifest*.yml"
+      - "**/manifest*.yaml"
+      - "**/Dockerfile*"
+      - "**/*.Dockerfile"
+      - "**/Containerfile*"
+      - "**/db/migration/**"
+      - "**/db/changelog/**"
+      - "**/migrations/**"
+      - "**/*.sql"
+    # These always get the co-judge, whatever triage says.
+    consensus-paths:
+      - "**/pom.xml"
+      - "**/*.gradle"
+      - "**/*.gradle.kts"
+      - "**/gradle.properties"
+      - "**/libs.versions.toml"
+      - "**/package.json"
+    # These do not count toward the blast radius.
+    generated-paths:
+      - "**/package-lock.json"
+      - "**/yarn.lock"
+      - "**/pnpm-lock.yaml"
+      - "**/gradle.lockfile"
+      - "**/*.cdx.json"
 ---
 spring:
   config:

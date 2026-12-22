@@ -29,13 +29,16 @@ class TrafficCop implements Job {
     private final GitWorkspace git;
     private final Verification verification;
     private final CloudProperties properties;
+    private final PrGatekeeper gatekeeper;
 
-    TrafficCop(Fleet fleet, ForgeApi forge, GitWorkspace git, Verification verification, CloudProperties properties) {
+    TrafficCop(Fleet fleet, ForgeApi forge, GitWorkspace git, Verification verification, CloudProperties properties,
+            PrGatekeeper gatekeeper) {
         this.fleet = fleet;
         this.forge = forge;
         this.git = git;
         this.verification = verification;
         this.properties = properties;
+        this.gatekeeper = gatekeeper;
     }
 
     record Pending(String tag, String sha) {
@@ -49,7 +52,17 @@ class TrafficCop implements Job {
     @Override
     @Scheduled(cron = "${advisor-cloud.traffic-cron}", zone = "UTC")
     public void run() {
-        fleet.forEach("traffic-cop", this::inspect);
+        fleet.forEach("traffic-cop", this::patrol);
+    }
+
+    private void patrol(Workspace workspace) {
+        try {
+            gatekeeper.review(workspace);
+        }
+        catch (RuntimeException e) {
+            log.warn("Gatekeeper could not review {}: {}", workspace.repository().slug(), e.getMessage());
+        }
+        inspect(workspace);
     }
 
     private void inspect(Workspace workspace) {

@@ -1,0 +1,84 @@
+package cloud.dashaun.advisor.repository;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.List;
+
+import cloud.dashaun.advisor.repository.PullRequestApi.Check;
+import cloud.dashaun.advisor.repository.PullRequestApi.CheckState;
+import cloud.dashaun.advisor.repository.PullRequestApi.PullRequest;
+import cloud.dashaun.advisor.repository.PullRequestApi.ScanStatus;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+
+class PullRequestApiTest {
+
+    private final ForgeApi forge = mock(ForgeApi.class,
+            org.mockito.Mockito.withSettings().useConstructor(mock(CloudProperties.class)).defaultAnswer(CALLS_REAL_METHODS));
+    private final PullRequestApi api = new PullRequestApi(forge);
+    private final Repository repository = new Repository(Repository.Forge.GITHUB, "org/project", "main");
+    private final PullRequest pr = new PullRequest(7, "", "", "dev", "feature", "org/project", "head", "main", "base",
+            true, false, List.of());
+
+    @BeforeEach
+    void setup() {
+        respond("", 404, "{}");
+        respond("/status?", 200, "{\"statuses\":[]}");
+        respond("/check-runs", 200, """
+                {"check_runs":[{"name":"build","status":"completed","conclusion":"success"},
+                {"name":"lint","status":"completed","conclusion":"skipped"},
+                {"name":"slow","status":"in_progress","conclusion":null}]}""");
+        respond("/branches/main", 200, "{}");
+    }
+
+    @Test
+    void treatsEveryCheckAsRequiredWhenTheBranchRequiresNone() {
+        assertThat(api.checks(repository, pr)).containsExactly(new Check("build", CheckState.SUCCESS, true),
+                new Check("lint", CheckState.SKIPPED, true), new Check("slow", CheckState.PENDING, true));
+    }
+
+    @Test
+    void reportsAMissingRequiredCheckAsPending() {
+        respond("/branches/main", 200, """
+                {"protection":{"required_status_checks":{"contexts":["advisor-cloud/verify"]}}}""");
+        respond("/rules/branches/main", 200, """
+                [{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"build"}]}}]""");
+        assertThat(api.checks(repository, pr)).contains(new Check("advisor-cloud/verify", CheckState.PENDING, true),
+                new Check("build", CheckState.SUCCESS, true), new Check("lint", CheckState.SKIPPED, false));
+    }
+
+    @Test
+    void flagsAnAddedVulnerabilityUnlessTheBaseBranchMitigatesIt() {
+        respond("/dependency-graph/compare/base...head", 200, """
+                [{"change_type":"added","name":"lib","version":"1","license":"MIT",
+                "vulnerabilities":[{"severity":"high","advisory_ghsa_id":"GHSA-1"}]}]""");
+        assertThat(api.dependencies(repository, pr).status()).isEqualTo(ScanStatus.FLAGGED);
+
+        String vex = """
+                {"statements":[{"vulnerability":{"name":"CVE-1","aliases":["GHSA-1"]},"status":"not_affected"}]}""";
+        respond("/contents/vex?ref=base", 200, "[{\"name\":\"a.vex.json\",\"path\":\"vex/a.vex.json\"}]");
+        respond("/contents/vex/a.vex.json?ref=base", 200, "{\"content\":\""
+                + Base64.getEncoder().encodeToString(vex.getBytes(StandardCharsets.UTF_8)) + "\"}");
+        assertThat(api.dependencies(repository, pr).status()).isEqualTo(ScanStatus.CLEAN);
+    }
+
+    @Test
+    void reportsDisabledScansAsUnavailable() {
+        assertThat(api.dependencies(repository, pr).status()).isEqualTo(ScanStatus.UNAVAILABLE);
+        assertThat(api.secrets(repository).status()).isEqualTo(ScanStatus.UNAVAILABLE);
+        assertThat(api.staticAnalysis(repository, 7).status()).isEqualTo(ScanStatus.UNAVAILABLE);
+    }
+
+    private void respond(String path, int code, String body) {
+        doReturn(new ForgeApi.Response(code, body)).when(forge).request(any(), eq("GET"), contains(path), any());
+    }
+
+}
