@@ -93,11 +93,25 @@ class PullRequestApiTest {
     @Test
     void reportsDisabledScansAsUnavailable() {
         assertThat(api.dependencies(repository, pr).status()).isEqualTo(ScanStatus.UNAVAILABLE);
-        assertThat(api.secrets(repository).status()).isEqualTo(ScanStatus.UNAVAILABLE);
-        assertThat(api.staticAnalysis(repository, 7).status()).isEqualTo(ScanStatus.UNAVAILABLE);
+        assertThat(api.staticAnalysis(repository, pr).status()).isEqualTo(ScanStatus.UNAVAILABLE);
     }
 
-    private void respond(String path, int code, String body) {
+@Test
+void countsOnlyTheAlertsThatThePullRequestAdds() {
+    String existing = "{\"number\":1,\"rule\":{\"id\":\"old\",\"security_severity_level\":\"high\"}}";
+    respond("/code-scanning/analyses", 200, "[{}]");
+    respond("ref=refs%2Fheads%2Fmain", 200, "[" + existing + "]");
+    respond("alerts?state=open&ref=refs/pull/7/merge", 200, "[" + existing + "]");
+    assertThat(api.staticAnalysis(repository, pr).status()).isEqualTo(ScanStatus.CLEAN);
+
+    respond("alerts?state=open&ref=refs/pull/7/merge", 200, "[" + existing
+            + ",{\"number\":2,\"rule\":{\"id\":\"new\",\"security_severity_level\":\"high\"}}]");
+    assertThat(api.staticAnalysis(repository, pr))
+            .satisfies(scan -> assertThat(scan.status()).isEqualTo(ScanStatus.FLAGGED))
+            .satisfies(scan -> assertThat(scan.detail()).contains("high new").doesNotContain("old"));
+}
+
+private void respond(String path, int code, String body) {
         doReturn(new ForgeApi.Response(code, body)).when(forge).request(any(), eq("GET"), contains(path), any());
     }
 

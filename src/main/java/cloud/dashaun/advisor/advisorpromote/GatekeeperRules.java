@@ -127,7 +127,8 @@ class GatekeeperRules {
         }
         reasons.addAll(checkProblems(evidence.ciChecks()));
         if (evidence.secretScanStatus().status() == ScanStatus.FLAGGED) {
-            reasons.add("The secret scan needs a human look (see the repository Security tab)");
+            reasons.add("The change adds what looks like a credential: "
+                    + evidence.secretScanStatus().detail().replace("\n", ", "));
         }
         if (evidence.sbomAndVexStatus().status() == ScanStatus.FLAGGED) {
             reasons.add("The change adds a dependency with an unmitigated CRITICAL or HIGH vulnerability");
@@ -142,8 +143,9 @@ class GatekeeperRules {
                 || pending(liveChecks);
     }
 
+    /** Optional checks count too: a code scan that still runs is evidence the judges would miss. */
     static boolean pending(List<Check> checks) {
-        return checks.stream().anyMatch(check -> check.required() && check.state() == CheckState.PENDING);
+        return checks.stream().anyMatch(check -> check.state() == CheckState.PENDING);
     }
 
     /** Reasons not to merge, given the pull request and checks as they are on GitHub now. */
