@@ -46,6 +46,11 @@ class GatekeeperJudges {
             4. Test integrity and coverage. Request changes if tests were deleted, weakened, or disabled.
             5. Supply chain and documentation: dependency alignment, licenses, CVE and VEX posture, documentation updates.
 
+            Spring Enterprise publishes patch releases with four-part versions such as 7.1.1.1. VERSION ORIGINS comes from
+            the owner's artifact repository, collected by code outside the pull request. A version listed there exists,
+            and a packages.broadcom.com address means that it comes from Spring Enterprise. The build resolved every
+            dependency of this change.
+
             """;
 
     private static final String DECIDE = """
@@ -182,6 +187,7 @@ class GatekeeperJudges {
                 + block("CLOUD FOUNDRY TESTS", marker, state.testing().verdict().markdown())
                 + block("STATIC ANALYSIS", marker, scan(evidence.qualityGateStatus()))
                 + block("DEPENDENCY CHANGES, CVE AND VEX", marker, scan(evidence.sbomAndVexStatus()))
+                + block("VERSION ORIGINS", marker, evidence.versionOrigins())
                 + block("SECRET SCAN", marker, scan(evidence.secretScanStatus()))
                 + block("UNIFIED DIFF", marker, evidence.unifiedDiff());
     }

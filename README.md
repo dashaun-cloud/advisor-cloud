@@ -83,6 +83,8 @@ Changes to this repository and to `dashaun-cloud/.github` have no reviewer gate.
 
 A judge can only approve what it has evidence for. For anything other than an Advisor upgrade, the repository needs the dependency graph, secret scanning, and code scanning, and the pull request needs a linked issue (`Fixes #12`). Missing evidence leads to an escalation.
 
+Spring Enterprise patch releases have four-part versions such as `7.1.1.1`, which models take for mistakes. `ADVISOR_NEXUS_URL`, for example `http://nexus:8081`, lets the gatekeeper look up added four-part versions and tell the judges which remote repository they come from. The lookup reads the Nexus REST API without credentials. Without the setting or an answer, the review goes on.
+
 `ADVISOR_VERIFY_PULL_REQUESTS=true` makes Advisor Verify test pull requests from other authors, never from forks. Without a test result those pull requests wait. It is off by default because verification runs their build code in the container that holds the service's credentials.
 
 The limits, paths, labels, and reviewer are under `advisor-cloud.gatekeeper` in `application.yml`. The token needs to read checks, code scanning alerts, and secret scanning alerts, to write issues, and to read and rerun Actions workflows, in addition to the permissions below. `ADVISOR_CLOUD_MERGE=false` keeps the evaluation and stops merges and deploy recovery. `ADVISOR_GATEKEEPER_ENABLED=false` turns off both.

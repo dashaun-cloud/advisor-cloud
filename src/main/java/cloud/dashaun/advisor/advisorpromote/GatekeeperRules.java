@@ -32,6 +32,10 @@ class GatekeeperRules {
         this.paths.setCaseSensitive(false);
     }
 
+    boolean buildFile(String path) {
+        return matches(properties.advisorPaths(), path);
+    }
+
     boolean generated(String path) {
         return matches(properties.generatedPaths(), path);
     }

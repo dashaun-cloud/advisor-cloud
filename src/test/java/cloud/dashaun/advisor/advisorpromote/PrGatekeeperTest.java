@@ -103,7 +103,8 @@ class PrGatekeeperTest {
         var properties = Binder.get(environment).bind("advisor-cloud.gatekeeper", GatekeeperProperties.class).get();
         var rules = new GatekeeperRules(properties);
         var graph = new PrGatekeeperGraph(pullRequests, forge, rules,
-                new GatekeeperJudges(ChatClient.builder(new FakeGateway()), properties, rules), properties, cloud,
+                new GatekeeperJudges(ChatClient.builder(new FakeGateway()), properties, rules),
+                new ArtifactOrigins(properties, rules), properties, cloud,
                 List.of(new NodeListener() {
                     @Override
                     public void onNodeStarted(NodeStartedEvent event) {
@@ -453,6 +454,12 @@ class PrGatekeeperTest {
         gatekeeper.review(workspace);
         verify(pullRequests, times(1)).openIssue(any(), any(), any(), any());
         verify(forge).comment(eq(repository), eq(99), isNull(), any());
+    }
+
+    @Test
+    void tellsTheJudgeAboutVersionOrigins() {
+        gatekeeper.review(workspace);
+        assertThat(prompts.getLast().getUserMessage().getText()).contains("BEGIN VERSION ORIGINS", "No four-part versions");
     }
 
     @Test

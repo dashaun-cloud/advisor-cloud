@@ -50,16 +50,18 @@ class PrGatekeeperGraph {
     private final ForgeApi forge;
     private final GatekeeperRules rules;
     private final GatekeeperJudges judges;
+    private final ArtifactOrigins origins;
     private final GatekeeperProperties properties;
     private final CloudProperties cloud;
     private final GraphAgent<PrEvaluationState, PrEvaluationState> agent;
 
     PrGatekeeperGraph(PullRequestApi pullRequests, ForgeApi forge, GatekeeperRules rules, GatekeeperJudges judges,
-            GatekeeperProperties properties, CloudProperties cloud, List<NodeListener> listeners) {
+            ArtifactOrigins origins, GatekeeperProperties properties, CloudProperties cloud, List<NodeListener> listeners) {
         this.pullRequests = pullRequests;
         this.forge = forge;
         this.rules = rules;
         this.judges = judges;
+        this.origins = origins;
         this.properties = properties;
         this.cloud = cloud;
         var builder = GraphAgent.builder(graph()).name("pr-gatekeeper");
@@ -140,16 +142,17 @@ class PrGatekeeperGraph {
                 standards.append("# ").append(name).append("\n\n").append(text).append("\n\n");
             }
         }
+        String diff = pullRequests.diff(repo, pr.number());
         boolean override = pr.labels().contains(properties.overrideLabel()) && properties.reviewer()
                 .equalsIgnoreCase(pullRequests.labeledBy(repo, pr.number(), properties.overrideLabel()));
         return state.withEvidence(new Evidence(pr, files, counted.size(),
                 counted.stream().mapToInt(PullRequestApi.ChangedFile::added).sum(),
                 counted.stream().mapToInt(PullRequestApi.ChangedFile::deleted).sum(),
                 issue.find() ? pullRequests.issue(repo, Integer.parseInt(issue.group(1))) : null,
-                standards.isEmpty() ? "None" : standards.toString(), pullRequests.diff(repo, pr.number()),
+                standards.isEmpty() ? "None" : standards.toString(), diff,
                 pullRequests.checks(repo, pr), pullRequests.staticAnalysis(repo, pr.number()),
                 pullRequests.dependencies(repo, pr), pullRequests.secrets(repo), override,
-                replies(repo, state.escalationIssue())));
+                replies(repo, state.escalationIssue()), origins.describe(diff)));
     }
 
     /** What the reviewer answered. An escalation mentions the reviewer first, so it never counts as an answer. */
