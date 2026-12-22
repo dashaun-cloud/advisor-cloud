@@ -55,6 +55,8 @@ advisor-cloud:
     override-label: gatekeeper-size-override
     escalation-label: needs-human-review
     reviewer: dashaun
+    # Tells the judges which repository four-part versions come from. Empty skips the lookup.
+    nexus-url: ${ADVISOR_NEXUS_URL:}
     delete-branch: ${ADVISOR_GATEKEEPER_DELETE_BRANCH:false}
     # The pipeline itself. High-risk paths here need two judges instead of the reviewer, who is only informed.
     self-repositories: dashaun-cloud/advisor-cloud,dashaun-cloud/.github

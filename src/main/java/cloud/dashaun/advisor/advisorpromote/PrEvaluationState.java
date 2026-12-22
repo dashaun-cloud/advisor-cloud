@@ -46,12 +46,13 @@ record PrEvaluationState(Repository repository, int prNumber, Testing testing, E
      * @param linesDeleted deleted lines, without lockfiles and generated SBOMs
      * @param unifiedDiff the diff, null when GitHub does not serve it
      * @param blastRadiusOverride whether the reviewer applied the override label
+     * @param versionOrigins the repositories that added four-part versions come from
      * @param replies what the reviewer wrote on the escalation issue
      */
     record Evidence(PullRequest pullRequest, List<ChangedFile> modifiedFiles, int filesCounted, int linesAdded,
             int linesDeleted, String linkedIssue, String repoStandards, String unifiedDiff, List<Check> ciChecks,
             Scan qualityGateStatus, Scan sbomAndVexStatus, Scan secretScanStatus, boolean blastRadiusOverride,
-            List<Reply> replies) {
+            List<Reply> replies, String versionOrigins) {
 
         String headSha() {
             return pullRequest.head();
