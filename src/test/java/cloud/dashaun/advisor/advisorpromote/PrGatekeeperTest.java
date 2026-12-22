@@ -17,6 +17,7 @@ import cloud.dashaun.advisor.repository.PullRequestApi.ChangedFile;
 import cloud.dashaun.advisor.repository.PullRequestApi.Check;
 import cloud.dashaun.advisor.repository.PullRequestApi.CheckState;
 import cloud.dashaun.advisor.repository.PullRequestApi.PullRequest;
+import cloud.dashaun.advisor.repository.PullRequestApi.Reply;
 import cloud.dashaun.advisor.repository.PullRequestApi.Scan;
 import cloud.dashaun.advisor.repository.PullRequestApi.ScanStatus;
 import cloud.dashaun.advisor.repository.Repository;
@@ -455,6 +456,67 @@ class PrGatekeeperTest {
     }
 
     @Test
+    void evaluatesAgainWhenTheReviewerRepliesAndClosesTheIssueAfterTheMerge() {
+        replies.put(TRIAGE, triage("MEDIUM_RISK_CONSENSUS"));
+        replies.put(QWEN, verdict("REQUEST_CHANGES", "MEDIUM", 0.9));
+        gatekeeper.review(workspace);
+        assertThat(issue()).contains("Reply on this issue");
+        int asked = prompts.size();
+        gatekeeper.review(workspace);
+        assertThat(prompts).hasSize(asked);
+
+        when(pullRequests.issueOpen(repository, 99)).thenReturn(true);
+        reviewerWrote("> quoted text\nThe versions are fine.");
+        replies.put(TRIAGE, triage("FAST_ESCALATE"));
+        replies.put(QWEN, verdict("MERGE", "LOW", 0.95));
+        gatekeeper.review(workspace);
+
+        // The reviewer already answered, so both judges decide and triage cannot send it back.
+        assertThat(models().subList(asked, prompts.size())).containsExactly(GLM, QWEN);
+        assertThat(prompts.getLast().getSystemMessage().getText()).contains("The versions are fine.")
+                .doesNotContain("quoted text");
+        verify(forge).merge(any(), any());
+        verify(pullRequests).closeIssue(repository, 99);
+    }
+
+    @Test
+    void asksOnceForEachReply() {
+        replies.put(GLM, verdict("REQUEST_CHANGES", "LOW", 0.9));
+        replies.put(QWEN, verdict("MERGE", "LOW", 0.9));
+        replies.put(TRIAGE, triage("MEDIUM_RISK_CONSENSUS"));
+        when(pullRequests.issueOpen(repository, 99)).thenReturn(true);
+        gatekeeper.review(workspace);
+        reviewerWrote("Look again.");
+        gatekeeper.review(workspace);
+        int asked = prompts.size();
+        gatekeeper.review(workspace);
+        assertThat(prompts).hasSize(asked);
+        verify(pullRequests, never()).closeIssue(any(), anyInt());
+    }
+
+    @Test
+    void doesNotTakeItsOwnEscalationForAReply() {
+        files(new ChangedFile("Dockerfile", null, 1, 1));
+        when(pullRequests.issueOpen(repository, 99)).thenReturn(true);
+        gatekeeper.review(workspace);
+        reviewerWrote("@dashaun Advisor Promote stopped before merging #7");
+        gatekeeper.review(workspace);
+        verify(forge, never()).comment(any(), anyInt(), any(), any());
+    }
+
+    @Test
+    void aReplyDoesNotLiftAHardStop() {
+        files(new ChangedFile("Dockerfile", null, 1, 1));
+        when(pullRequests.issueOpen(repository, 99)).thenReturn(true);
+        gatekeeper.review(workspace);
+        assertThat(issue()).doesNotContain("Reply on this issue");
+        reviewerWrote("Merge it.");
+        gatekeeper.review(workspace);
+        assertThat(prompts).isEmpty();
+        verify(forge, never()).merge(any(), any());
+    }
+
+    @Test
     void leavesDraftsAlone() {
         var pr = pr(HEAD);
         when(pullRequests.open(repository)).thenReturn(List.of(
@@ -462,6 +524,10 @@ class PrGatekeeperTest {
                         true, List.of())));
         gatekeeper.review(workspace);
         assertThat(nodes).isEmpty();
+    }
+
+    private void reviewerWrote(String body) {
+        when(pullRequests.replies(repository, 99, "dashaun")).thenReturn(List.of(new Reply(1, "2026-12-22T20:00:00Z", body)));
     }
 
     private void tested(int number, String head, String base, String deploy) {

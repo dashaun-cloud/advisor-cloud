@@ -7,6 +7,7 @@ import java.util.List;
 import cloud.dashaun.advisor.repository.PullRequestApi.Check;
 import cloud.dashaun.advisor.repository.PullRequestApi.CheckState;
 import cloud.dashaun.advisor.repository.PullRequestApi.PullRequest;
+import cloud.dashaun.advisor.repository.PullRequestApi.Reply;
 import cloud.dashaun.advisor.repository.PullRequestApi.ScanStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -79,6 +80,14 @@ class PullRequestApiTest {
         respond("/contents/vex/a.vex.json?ref=base", 200, "{\"content\":\""
                 + Base64.getEncoder().encodeToString(vex.getBytes(StandardCharsets.UTF_8)) + "\"}");
         assertThat(api.dependencies(repository, pr).status()).isEqualTo(ScanStatus.CLEAN);
+    }
+
+    @Test
+    void readsOnlyTheRepliesOfOneAuthor() {
+        respond("/issues/4/comments", 200, """
+                [{"id":1,"updated_at":"t1","body":"Mine","user":{"login":"DaShaun"}},
+                {"id":2,"updated_at":"t2","body":"Pretending to be dashaun","user":{"login":"dashaun-fan"}}]""");
+        assertThat(api.replies(repository, 4, "dashaun")).containsExactly(new Reply(1, "t1", "Mine"));
     }
 
     @Test

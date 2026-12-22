@@ -9,6 +9,7 @@ import java.util.stream.Stream;
 import cloud.dashaun.advisor.repository.CloudProperties;
 import cloud.dashaun.advisor.repository.ForgeApi;
 import cloud.dashaun.advisor.repository.PullRequestApi;
+import cloud.dashaun.advisor.repository.PullRequestApi.Reply;
 import cloud.dashaun.advisor.repository.Repository;
 import cloud.dashaun.advisor.advisorpromote.GatekeeperJudges.Triage;
 import cloud.dashaun.advisor.advisorpromote.GatekeeperVerdict.Decision;
@@ -147,12 +148,23 @@ class PrGatekeeperGraph {
                 issue.find() ? pullRequests.issue(repo, Integer.parseInt(issue.group(1))) : null,
                 standards.isEmpty() ? "None" : standards.toString(), pullRequests.diff(repo, pr.number()),
                 pullRequests.checks(repo, pr), pullRequests.staticAnalysis(repo, pr.number()),
-                pullRequests.dependencies(repo, pr), pullRequests.secrets(repo), override));
+                pullRequests.dependencies(repo, pr), pullRequests.secrets(repo), override,
+                replies(repo, state.escalationIssue())));
+    }
+
+    /** What the reviewer answered. An escalation mentions the reviewer first, so it never counts as an answer. */
+    List<Reply> replies(Repository repo, Integer issue) {
+        return issue == null ? List.of() : pullRequests.replies(repo, issue, properties.reviewer()).stream()
+                .filter(reply -> !reply.body().startsWith("@" + properties.reviewer())).toList();
     }
 
     private PrEvaluationState triage(PrEvaluationState state, ExecutionContext context) {
         if (rules.expectedUpgrade(state)) {
             return state.withTriage(TriageDecision.STANDARD_REVIEW);
+        }
+        // Triage could only send the change back to the person who just answered.
+        if (!state.evidence().replies().isEmpty()) {
+            return state.withTriage(TriageDecision.MEDIUM_RISK_CONSENSUS);
         }
         Triage triage;
         try {
@@ -233,6 +245,7 @@ class PrGatekeeperGraph {
         if (!forge.merge(state.repository(), new ForgeApi.Proposal(pr.number(), pr.branch(), pr.head(), pr.base()))) {
             return state.escalate(List.of("GitHub declined the merge. Check conflicts, branch protection, and approvals"));
         }
+        closeEscalation(state);
         if (properties.deleteBranch()) {
             try {
                 pullRequests.deleteBranch(state.repository(), pr.branch());
@@ -242,6 +255,19 @@ class PrGatekeeperGraph {
             }
         }
         return state;
+    }
+
+    private void closeEscalation(PrEvaluationState state) {
+        Integer issue = state.escalationIssue();
+        try {
+            if (issue != null && pullRequests.issueOpen(state.repository(), issue)) {
+                pullRequests.closeIssue(state.repository(), issue);
+            }
+        }
+        catch (RuntimeException e) {
+            log.warn("Merged {}#{} but kept issue {} open: {}", state.repository().slug(), state.prNumber(), issue,
+                    e.getMessage());
+        }
     }
 
     private PrEvaluationState requestChanges(PrEvaluationState state) {

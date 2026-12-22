@@ -75,9 +75,9 @@ Advisor Promote evaluates open GitHub pull requests that target the default bran
 | `deterministicGateNode` | Checks the verdicts, then fetches the head, target, and required checks again. |
 | `mergeNode` | Comments on the pull request and squash merges it. |
 | `requestChangesNode` | Comments with the findings and does not merge. |
-| `humanInTheLoopNode` | Opens an issue that mentions the reviewer and leaves the pull request unchanged. The issue explains why the graph stopped and suggests ways to reduce the risk. Later escalations of the same pull request are added to that issue while it is open. |
+| `humanInTheLoopNode` | Opens an issue that mentions the reviewer and leaves the pull request unchanged. The issue explains why the graph stopped and suggests ways to reduce the risk. Later escalations of the same pull request are added to that issue while it is open. It is closed after the merge. |
 
-A pull request is evaluated again when its head, labels, or checks change. When a model cannot be reached, the pull request waits for the next run. When the reviewer, `dashaun` by default, adds the `gatekeeper-size-override` label, the size limit no longer applies. The label has no effect when anyone else adds it.
+A pull request is evaluated again when its head, labels, or checks change, or when the reviewer replies on its escalation issue. Both judges get the replies as the owner's decision on the points they address. Replies from anyone else are ignored, quoted lines are left out, and no reply lifts a rule of `hardStopCheckNode`. When a model cannot be reached, the pull request waits for the next run. When the reviewer, `dashaun` by default, adds the `gatekeeper-size-override` label, the size limit no longer applies. The label has no effect when anyone else adds it.
 
 Changes to this repository and to `dashaun-cloud/.github` have no reviewer gate. Advisor Promote mentions the reviewer once on the pull request for information, and high-risk paths there get two judges instead of an escalation.
 

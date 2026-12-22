@@ -2,7 +2,10 @@ package cloud.dashaun.advisor.advisorpromote;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import cloud.dashaun.advisor.advisorpromote.PrEvaluationState.FinalDecision;
 import cloud.dashaun.advisor.advisorpromote.PrEvaluationState.Testing;
@@ -15,6 +18,7 @@ import cloud.dashaun.advisor.repository.ForgeApi;
 import cloud.dashaun.advisor.repository.ForgeApi.Proposal;
 import cloud.dashaun.advisor.repository.PullRequestApi;
 import cloud.dashaun.advisor.repository.PullRequestApi.PullRequest;
+import cloud.dashaun.advisor.repository.PullRequestApi.Reply;
 import cloud.dashaun.advisor.repository.Repository;
 import cloud.dashaun.advisor.repository.StateFiles;
 import cloud.dashaun.advisor.repository.TrackedChange;
@@ -104,7 +108,9 @@ class PrGatekeeper {
 
         Path file = workspace.state().resolve("pr-gate-" + pr.number() + ".json");
         var last = StateFiles.read(file, Evaluated.class);
-        String fingerprint = pr.head() + " " + pr.base() + " " + pr.labels() + " " + checks;
+        String change = pr.head() + " " + pr.base() + " " + pr.labels() + " " + checks;
+        Integer issue = last == null ? null : last.issue();
+        String fingerprint = change + answers(graph.replies(repo, issue));
         // An approval counts only for the base it was tested on, so it is given again.
         if (last != null && last.fingerprint().equals(fingerprint)
                 && (last.decision() != FinalDecision.MERGE || !cloud.merge())) {
@@ -119,13 +125,20 @@ class PrGatekeeper {
         Attempt.save(workspace, attempt, subject);
         var testing = new Testing(base, tested.verdict(),
                 pushedByAdvisorCloud(TrackedChange.file(workspace), repo, pr));
-        var result = graph.evaluate(repo, pr.number(), testing, last == null ? null : last.issue());
+        var result = graph.evaluate(repo, pr.number(), testing, issue);
         log.info("Gatekeeper decided {} for {}#{} at {}", result.finalDecision(), repo.slug(), pr.number(), pr.head());
         if (result.waiting()) {
             return false;
         }
-        StateFiles.write(file, new Evaluated(fingerprint, result.finalDecision(), result.escalationIssue()));
+        // The answers belong to their issue. A new issue has none yet.
+        String evaluated = Objects.equals(issue, result.escalationIssue()) ? fingerprint : change;
+        StateFiles.write(file, new Evaluated(evaluated, result.finalDecision(), result.escalationIssue()));
         return result.finalDecision() == FinalDecision.MERGE && cloud.merge();
+    }
+
+    /** Empty without answers, so results from before this check stay valid. */
+    private static String answers(List<Reply> replies) {
+        return replies.stream().map(reply -> " " + reply.id() + "@" + reply.updated()).collect(Collectors.joining());
     }
 
     /** Trust comes from the commit that Advisor Cloud recorded, never from a title, author, or branch name. */
