@@ -47,9 +47,9 @@ class AdvisorPromoteTest {
     void setup() {
         workspace = new Workspace(repository, temp.resolve("checkout"), temp);
         doAnswer(call -> {
-            call.<java.util.function.Consumer<Workspace>>getArgument(1).accept(workspace);
+            call.<java.util.function.Consumer<Workspace>>getArgument(2).accept(workspace);
             return null;
-        }).when(fleet).forEach(eq("advisor-promote"), any());
+        }).when(fleet).forEach(eq("advisor-promote"), any(), any());
         when(properties.release()).thenReturn(true);
         when(verification.run(eq(workspace), any(), eq(true))).thenReturn(new Verdict(List.of(
                 new Verdict.Stage("Deploy", "passed", ""), new Verdict.Stage("Smoke", "passed", ""))));
