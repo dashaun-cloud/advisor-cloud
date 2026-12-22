@@ -10,6 +10,11 @@ public record TrackedChange(String branch, String head, String baseBranch, Strin
         return workspace.state().resolve("proposal.json");
     }
 
+    /** The change that restores the last good release after a failed deploy. */
+    public static Path restoreFile(Workspace workspace) {
+        return workspace.state().resolve("restore-proposal.json");
+    }
+
     public boolean matches(ForgeApi.Proposal proposal) {
         return branch.equals(proposal.branch()) && head.equals(proposal.head()) && baseBranch.equals(proposal.base());
     }

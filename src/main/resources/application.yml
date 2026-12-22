@@ -7,11 +7,8 @@ spring:
         size: 3
   ai:
     openai:
-      base-url: ${ADVISOR_AI_URL:http://localhost:11434}
+      base-url: ${ADVISOR_AI_URL:http://localhost:11434/v1}
       api-key: ${ADVISOR_AI_KEY:local}
-      chat:
-        options:
-          model: ${ADVISOR_AI_MODEL:qwen3.8-27b}
 
 advisor-cloud:
   enabled: ${ADVISOR_CLOUD_ENABLED:false}
@@ -26,10 +23,97 @@ advisor-cloud:
   cf-org: ${ADVISOR_CF_ORG:}
   cf-api: ${ADVISOR_CF_API:}
   cf-config: ${ADVISOR_CF_CONFIG:/run/advisor/cf/config.json}
+  cf-username: ${ADVISOR_CF_USERNAME:}
+  cf-password: ${ADVISOR_CF_PASSWORD:}
+  cf-skip-ssl-validation: ${ADVISOR_CF_SKIP_SSL_VALIDATION:false}
   advisor-cron: '0 0 * * * *'
   verify-cron: '0 5 * * * *'
-  traffic-cron: '0 15 * * * *'
+  promote-cron: '0 15 * * * *'
+  # Verification runs build code next to the service's credentials. Turn this on after builds are isolated.
+  verify-pull-requests: ${ADVISOR_VERIFY_PULL_REQUESTS:false}
   run: ${ADVISOR_CLOUD_RUN:}
+  gatekeeper:
+    enabled: ${ADVISOR_GATEKEEPER_ENABLED:true}
+    models:
+      triage: ${ADVISOR_TRIAGE_MODEL:inkling-2-mini:latest}
+      primary-judge: ${ADVISOR_JUDGE_MODEL:GLM-5.3-Flash}
+      co-judge: ${ADVISOR_CO_JUDGE_MODEL:Qwen4-35B-A3B}
+    model-timeout: 15m
+    # A MERGE below this confidence also needs the co-judge.
+    min-confidence: 0.85
+    max-files: 12
+    max-net-lines: 500
+    max-diff-chars: 400000
+    # Lifts the blast radius limit when the reviewer applies it to the pull request.
+    override-label: gatekeeper-size-override
+    escalation-label: needs-human-review
+    reviewer: dashaun
+    delete-branch: ${ADVISOR_GATEKEEPER_DELETE_BRANCH:false}
+    # The pipeline itself. High-risk paths here need two judges instead of the reviewer, who is only informed.
+    self-repositories: dashaun-cloud/advisor-cloud,dashaun-cloud/.github
+    # What a routine Advisor upgrade touches. A manifest also counts when only its Java version changed.
+    advisor-paths:
+      - "**/pom.xml"
+      - "**/*.gradle"
+      - "**/*.gradle.kts"
+      - "**/gradle.properties"
+      - "**/libs.versions.toml"
+    # Patterns ignore case. These always go to the reviewer, except in Advisor upgrades and the pipeline itself.
+    high-risk-paths:
+      - .github/workflows/**
+      - .github/actions/**
+      - "**/CODEOWNERS"
+      - "**/.mvn/**"
+      - "**/mvnw*"
+      - "**/gradlew*"
+      - "**/gradle/wrapper/**"
+      - "**/*cosign*"
+      - "**/*sigstore*"
+      - "**/*provenance*"
+      - "**/*attest*"
+      - vex/**
+      - "**/security/**"
+      - "**/auth/**"
+      - "**/*security*"
+      - "**/*oauth*"
+      - "**/*authenticat*"
+      - "**/*authoriz*"
+      - "**/*oidc*"
+      - "**/*jwt*"
+      - "**/*rbac*"
+      - "**/*.cel"
+      - "**/*.tf"
+      - "**/*.tofu"
+      - "**/*.tfvars"
+      - "**/k8s/**"
+      - "**/kubernetes/**"
+      - "**/helm/**"
+      - "**/charts/**"
+      - "**/Chart.yaml"
+      - "**/manifest*.yml"
+      - "**/manifest*.yaml"
+      - "**/Dockerfile*"
+      - "**/*.Dockerfile"
+      - "**/Containerfile*"
+      - "**/db/migration/**"
+      - "**/db/changelog/**"
+      - "**/migrations/**"
+      - "**/*.sql"
+    # These always get the co-judge, whatever triage says.
+    consensus-paths:
+      - "**/pom.xml"
+      - "**/*.gradle"
+      - "**/*.gradle.kts"
+      - "**/gradle.properties"
+      - "**/libs.versions.toml"
+      - "**/package.json"
+    # These do not count toward the blast radius.
+    generated-paths:
+      - "**/package-lock.json"
+      - "**/yarn.lock"
+      - "**/pnpm-lock.yaml"
+      - "**/gradle.lockfile"
+      - "**/*.cdx.json"
 ---
 spring:
   config:
@@ -38,4 +122,4 @@ spring:
 advisor-cloud:
   advisor-cron: '-'
   verify-cron: '-'
-  traffic-cron: '-'
+  promote-cron: '-'

@@ -30,7 +30,7 @@ public class ForgeApi {
     public record Proposal(int number, String branch, String head, String base) {
     }
 
-    private record Response(int code, String body) {
+    record Response(int code, String body) {
     }
 
     ForgeApi(CloudProperties properties) {
@@ -72,9 +72,13 @@ public class ForgeApi {
     }
 
     public void propose(Repository repo, String branch) {
-        String title = TITLE_PREFIX + " Spring Application Advisor changes";
-        String body = "Advisor Verify will build this change, deploy it to an ephemeral Cloud Foundry space, "
-                + "and report the test results here.";
+        propose(repo, branch, "Spring Application Advisor changes",
+                "Advisor Verify will build this change, deploy it to an ephemeral Cloud Foundry space, "
+                        + "and report the test results here. Advisor Promote merges it when everything passes.");
+    }
+
+    public void propose(Repository repo, String branch, String summary, String body) {
+        String title = TITLE_PREFIX + " " + summary;
         if (repo.forge() == GITHUB) {
             send(repo, "POST", "/pulls", Map.of("head", branch, "base", repo.defaultBranch(), "title", title, "body", body));
         }
@@ -82,6 +86,12 @@ public class ForgeApi {
             send(repo, "POST", "/merge_requests", Map.of("source_branch", branch, "target_branch", repo.defaultBranch(),
                     "title", title, "description", body));
         }
+    }
+
+    public void close(Repository repo, Proposal proposal) {
+        boolean github = repo.forge() == GITHUB;
+        send(repo, github ? "PATCH" : "PUT", (github ? "/pulls/" : "/merge_requests/") + proposal.number(),
+                github ? Map.of("state", "closed") : Map.of("state_event", "close"));
     }
 
     public long comment(Repository repo, int id, Long previousComment, String body) {
@@ -99,8 +109,17 @@ public class ForgeApi {
 
     public void status(Repository repo, String sha, boolean passed) {
         boolean github = repo.forge() == GITHUB;
-        String state = passed ? "success" : github ? "failure" : "failed";
-        String description = passed ? "Cloud Foundry verification passed" : "Cloud Foundry verification failed";
+        status(repo, sha, passed ? "success" : github ? "failure" : "failed",
+                passed ? "Cloud Foundry verification passed" : "Cloud Foundry verification failed");
+    }
+
+    /** Withdraws an earlier result while the change is tested again. */
+    public void pending(Repository repo, String sha, String base) {
+        status(repo, sha, "pending", "Testing against " + base.substring(0, Math.min(12, base.length())));
+    }
+
+    private void status(Repository repo, String sha, String state, String description) {
+        boolean github = repo.forge() == GITHUB;
         send(repo, "POST", "/statuses/" + sha, Map.of("state", state, github ? "context" : "name",
                 "advisor-cloud/verify", "description", description));
     }
@@ -139,7 +158,7 @@ public class ForgeApi {
                 : Map.of("tag_name", tag, "ref", sha, "name", tag, "description", message));
     }
 
-    private List<JsonNode> list(Repository.Forge forge, String path) {
+    List<JsonNode> list(Repository.Forge forge, String path) {
         var result = new ArrayList<JsonNode>();
         String separator = path.contains("?") ? "&" : "?";
         for (int page = 1; ; page++) {
@@ -155,11 +174,15 @@ public class ForgeApi {
         }
     }
 
-    private JsonNode send(Repository repo, String method, String path, Map<String, ?> body) {
+    JsonNode send(Repository repo, String method, String path, Map<String, ?> body) {
         return parse(request(repo.forge(), method, project(repo) + path, body), "Forge API " + method + " " + path);
     }
 
-    private Response request(Repository.Forge forge, String method, String path, Map<String, ?> body) {
+    Response request(Repository.Forge forge, String method, String path, Map<String, ?> body) {
+        return request(forge, method, path, body, "application/json");
+    }
+
+    Response request(Repository.Forge forge, String method, String path, Map<String, ?> body, String accept) {
         boolean github = forge == GITHUB;
         String token = github ? properties.githubToken() : properties.gitlabToken();
         if (token.isBlank()) {
@@ -168,7 +191,7 @@ public class ForgeApi {
         String base = github ? "https://api.github.com" : "https://gitlab.com/api/v4";
         var request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(45))
                 .header(github ? "Authorization" : "PRIVATE-TOKEN", github ? "Bearer " + token : token)
-                .header("Accept", "application/json").header("Content-Type", "application/json")
+                .header("Accept", accept).header("Content-Type", "application/json")
                 .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
         try {
@@ -184,18 +207,18 @@ public class ForgeApi {
         }
     }
 
-    private JsonNode parse(Response response, String operation) {
+    JsonNode parse(Response response, String operation) {
         if (response.code() < 200 || response.code() >= 300) {
             throw new IllegalStateException(operation + " returned HTTP " + response.code());
         }
         return json.readTree(response.body());
     }
 
-    private static String project(Repository repo) {
+    static String project(Repository repo) {
         return repo.forge() == GITHUB ? "/repos/" + repo.slug() : "/projects/" + encode(repo.slug());
     }
 
-    private static String encode(String value) {
+    static String encode(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
