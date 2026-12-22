@@ -102,7 +102,7 @@ class PrGatekeeperTest {
         var properties = Binder.get(environment).bind("advisor-cloud.gatekeeper", GatekeeperProperties.class).get();
         var rules = new GatekeeperRules(properties);
         var graph = new PrGatekeeperGraph(pullRequests, forge, rules,
-                new GatekeeperJudges(ChatClient.builder(new FakeGateway()), properties), properties, cloud,
+                new GatekeeperJudges(ChatClient.builder(new FakeGateway()), properties, rules), properties, cloud,
                 List.of(new NodeListener() {
                     @Override
                     public void onNodeStarted(NodeStartedEvent event) {
@@ -252,7 +252,9 @@ class PrGatekeeperTest {
         gatekeeper.review(workspace);
 
         assertThat(models()).containsExactly(GLM);
-        assertThat(prompts.getFirst().getContents()).contains("Advisor Cloud created this exact commit");
+        // In the user message a judge takes this for an injection attempt.
+        assertThat(prompts.getFirst().getSystemMessage().getText()).contains("the owner's upgrade service");
+        assertThat(prompts.getFirst().getUserMessage().getText()).doesNotContain("upgrade service");
         verify(forge).merge(any(), any());
     }
 

@@ -46,8 +46,9 @@ class GatekeeperJudges {
             4. Test integrity and coverage. Request changes if tests were deleted, weakened, or disabled.
             5. Supply chain and documentation: dependency alignment, licenses, CVE and VEX posture, documentation updates.
 
-            Set a gate to true only when the evidence shows it. Evidence marked UNAVAILABLE, and a missing linked
-            issue, go into missing_evidence. A CLEAN dependency comparison is sufficient SBOM and CVE evidence.
+            """;
+
+    private static final String DECIDE = """
             Decide MERGE when every gate is true, missing_evidence is empty, and there is no BLOCKER or MAJOR finding.
             Decide REQUEST_CHANGES when the author can fix what you found.
             Decide ESCALATE_TO_HUMAN when evidence is missing or a person has to choose.
@@ -55,22 +56,69 @@ class GatekeeperJudges {
             Keep pr_comment_markdown short and factual.
             """ + UNTRUSTED;
 
+    /**
+     * What the gatekeeper knows about the change. It goes into the system prompt: judges rightly distrust claims
+     * like these in the message that also carries the pull request.
+     */
+    enum Profile {
+
+        STANDARD("""
+                Set a gate to true only when the evidence shows it. Evidence marked UNAVAILABLE, and a missing linked
+                issue, go into missing_evidence. A CLEAN dependency comparison is sufficient SBOM and CVE evidence.
+                """),
+
+        /** An upgrade that Advisor Cloud pushed and that only touches build files and the Java version. */
+        ADVISOR_UPGRADE("""
+                Code outside the pull request confirmed that Advisor Cloud, the owner's upgrade service, created this
+                exact commit with OpenRewrite recipes, that it changes only build files and Java version settings, and
+                that it was built, deployed, and tested. Your task is to spot anything a routine upgrade of
+                dependencies or the Java version would not contain, such as a new repository, plugin, or unrelated
+                dependency, a downgrade, or a skipped test.
+                The upgrade itself is the acceptance criterion. A linked issue is not required. Scans marked
+                UNAVAILABLE are not required either. Set the gates for them to true and leave them out of
+                missing_evidence. A scan marked FLAGGED still counts against the change.
+                """),
+
+        /** A change that Advisor Cloud pushed and that also touches code or configuration. */
+        ADVISOR_CODE("""
+                Code outside the pull request confirmed that Advisor Cloud, the owner's upgrade service, created this
+                exact commit with OpenRewrite recipes. It changes more than build files, so review it in full. The
+                upgrade is the acceptance criterion, and a linked issue is not required.
+                Set a gate to true only when the evidence shows it. Evidence marked UNAVAILABLE goes into
+                missing_evidence, except the linked issue. A CLEAN dependency comparison is sufficient SBOM and CVE
+                evidence.
+                """);
+
+        private final String instructions;
+
+        Profile(String instructions) {
+            this.instructions = instructions;
+        }
+
+    }
+
+    private static final String PIPELINE = """
+            This repository is part of the release pipeline, and the change touches high-risk paths. No person reviews
+            it. Set no_high_risk_paths to true only if each change to such a path is necessary, explained, and weakens
+            no check or permission.
+            """;
+
     record Triage(TriageDecision decision, String reason) {
     }
 
     private final Agent<String, Triage> triage;
-    private final Agent<String, GatekeeperVerdict> primary;
-    private final Agent<String, GatekeeperVerdict> coJudge;
+    private final ChatClient.Builder client;
+    private final GatekeeperProperties properties;
+    private final GatekeeperRules rules;
 
-    GatekeeperJudges(ChatClient.Builder client, GatekeeperProperties properties) {
-        var models = properties.models();
-        this.triage = ChatClientAgent.of(client(client, properties, models.triage(), TRIAGE), Triage.class);
-        this.primary = ChatClientAgent.of(client(client, properties, models.primaryJudge(), JUDGE), GatekeeperVerdict.class);
-        this.coJudge = ChatClientAgent.of(client(client, properties, models.coJudge(), JUDGE), GatekeeperVerdict.class);
+    GatekeeperJudges(ChatClient.Builder client, GatekeeperProperties properties, GatekeeperRules rules) {
+        this.client = client;
+        this.properties = properties;
+        this.rules = rules;
+        this.triage = ChatClientAgent.of(client(properties.models().triage(), TRIAGE), Triage.class);
     }
 
-    private static ChatClient client(ChatClient.Builder client, GatekeeperProperties properties, String model,
-            String system) {
+    private ChatClient client(String model, String system) {
         return client.clone().defaultSystem(system)
                 .defaultOptions(OpenAiChatOptions.builder().model(model).timeout(properties.modelTimeout())).build();
     }
@@ -79,12 +127,21 @@ class GatekeeperJudges {
         return triage;
     }
 
-    Agent<String, GatekeeperVerdict> primary() {
-        return primary;
+    Agent<String, GatekeeperVerdict> primary(PrEvaluationState state) {
+        return judge(properties.models().primaryJudge(), state);
     }
 
-    Agent<String, GatekeeperVerdict> coJudge() {
-        return coJudge;
+    Agent<String, GatekeeperVerdict> coJudge(PrEvaluationState state) {
+        return judge(properties.models().coJudge(), state);
+    }
+
+    private Agent<String, GatekeeperVerdict> judge(String model, PrEvaluationState state) {
+        Profile profile = rules.expectedUpgrade(state) ? Profile.ADVISOR_UPGRADE
+                : state.testing().advisorChange() ? Profile.ADVISOR_CODE : Profile.STANDARD;
+        boolean pipeline = rules.self(state.repository()) && !rules.highRiskPaths(state).isEmpty();
+        // Only fixed text: file names and other pull request data must not reach the system prompt.
+        return ChatClientAgent.of(client(model, JUDGE + profile.instructions + (pipeline ? PIPELINE : "") + DECIDE),
+                GatekeeperVerdict.class);
     }
 
     /** The triage model is small, so it gets the shape of the change and not the diff. */
@@ -92,13 +149,13 @@ class GatekeeperJudges {
         return summary(state, UUID.randomUUID().toString());
     }
 
-    static String judgePrompt(PrEvaluationState state, GatekeeperRules rules) {
+    static String judgePrompt(PrEvaluationState state) {
         var evidence = state.evidence();
         String marker = UUID.randomUUID().toString();
         String checks = evidence.ciChecks().stream()
                 .map(check -> check.name() + ": " + check.state() + (check.required() ? " (required)" : ""))
                 .collect(Collectors.joining("\n"));
-        return summary(state, marker) + trust(state, rules)
+        return summary(state, marker)
                 + block("LINKED ISSUE", marker, evidence.linkedIssue() == null ? "UNAVAILABLE: no linked issue"
                         : evidence.linkedIssue())
                 + block("REPOSITORY STANDARDS", marker, evidence.repoStandards())
@@ -123,31 +180,6 @@ class GatekeeperJudges {
                 + block("TITLE, AUTHOR AND LABELS", marker, pr.title() + "\n" + pr.author() + "\n" + pr.labels())
                 + block("DESCRIPTION", marker, pr.body())
                 + block("FILES", marker, files);
-    }
-
-    /** Written by the gatekeeper and never by the pull request, so it stays outside the markers. */
-    private static String trust(PrEvaluationState state, GatekeeperRules rules) {
-        var text = new StringBuilder();
-        if (rules.expectedUpgrade(state)) {
-            text.append("""
-                    Advisor Cloud created this exact commit with OpenRewrite recipes. It is a routine upgrade of
-                    dependencies or the Java version, and the change was built, deployed, and tested. Look only for
-                    anything unexpected in such an upgrade. A linked issue is not needed, and scans marked
-                    UNAVAILABLE are not missing evidence: the release pipeline scans the SBOM before the deploy.
-                    Set the gates for those to true. Build files and the Java version in a manifest are expected.
-                    """);
-        }
-        else if (state.testing().advisorChange()) {
-            text.append("Advisor Cloud created this exact commit with OpenRewrite recipes, and it changes more than "
-                    + "build files. Review it in full. A linked issue is not needed and is not missing evidence.\n");
-        }
-        var risky = rules.highRiskPaths(state);
-        if (rules.self(state.repository()) && !risky.isEmpty()) {
-            text.append("This repository is part of the release pipeline, and the change touches high-risk paths: ")
-                    .append(String.join(", ", risky)).append(". No person reviews it. Set no_high_risk_paths to true "
-                            + "only if each of those changes is necessary, explained, and weakens no check or permission.\n");
-        }
-        return text.toString();
     }
 
     private static String scan(Scan scan) {

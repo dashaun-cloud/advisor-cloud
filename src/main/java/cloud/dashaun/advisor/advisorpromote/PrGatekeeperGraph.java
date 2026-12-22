@@ -172,7 +172,7 @@ class PrGatekeeperGraph {
 
     private PrEvaluationState primaryJudge(PrEvaluationState state, ExecutionContext context) {
         try {
-            return state.withPrimary(ask(judges.primary(), GatekeeperJudges.judgePrompt(state, rules), context, "primary"));
+            return state.withPrimary(ask(judges.primary(state), GatekeeperJudges.judgePrompt(state), context, "primary"));
         }
         catch (RuntimeException e) {
             return judgeFailed(state, properties.models().primaryJudge(), e);
@@ -182,7 +182,7 @@ class PrGatekeeperGraph {
     private PrEvaluationState coJudge(PrEvaluationState state, ExecutionContext context) {
         GatekeeperVerdict verdict;
         try {
-            verdict = ask(judges.coJudge(), GatekeeperJudges.judgePrompt(state, rules), context, "co-judge");
+            verdict = ask(judges.coJudge(state), GatekeeperJudges.judgePrompt(state), context, "co-judge");
         }
         catch (RuntimeException e) {
             return judgeFailed(state, properties.models().coJudge(), e);
