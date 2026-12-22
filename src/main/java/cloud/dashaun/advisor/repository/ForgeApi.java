@@ -9,9 +9,12 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import tools.jackson.databind.JsonNode;
@@ -23,9 +26,19 @@ import static cloud.dashaun.advisor.repository.Repository.Forge.GITHUB;
 public class ForgeApi {
 
     public static final String TITLE_PREFIX = "[Advisor Cloud]";
+    private static final int CACHED = 1000;
+    private static final int CACHED_LENGTH = 1024 * 1024;
     private final CloudProperties properties;
+    private final String github;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
     private final JsonMapper json = new JsonMapper();
+    // GitHub does not count a request against the rate limit when the answer has not changed.
+    private final Map<String, Cached> cache = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Cached> eldest) {
+            return size() > CACHED;
+        }
+    });
 
     public record Proposal(int number, String branch, String head, String base) {
     }
@@ -33,8 +46,17 @@ public class ForgeApi {
     record Response(int code, String body) {
     }
 
+    private record Cached(String etag, String body) {
+    }
+
+    @Autowired
     ForgeApi(CloudProperties properties) {
+        this(properties, "https://api.github.com");
+    }
+
+    ForgeApi(CloudProperties properties, String github) {
         this.properties = properties;
+        this.github = github;
     }
 
     public List<Repository> repositories(Repository.Forge forge, String namespace) {
@@ -188,14 +210,27 @@ public class ForgeApi {
         if (token.isBlank()) {
             throw new IllegalStateException(forge + " credentials are missing");
         }
-        String base = github ? "https://api.github.com" : "https://gitlab.com/api/v4";
+        String base = github ? this.github : "https://gitlab.com/api/v4";
         var request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(45))
                 .header(github ? "Authorization" : "PRIVATE-TOKEN", github ? "Bearer " + token : token)
                 .header("Accept", accept).header("Content-Type", "application/json")
                 .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+        boolean cacheable = github && method.equals("GET");
+        String key = accept + " " + path;
+        Cached known = cacheable ? cache.get(key) : null;
+        if (known != null) {
+            request.header("If-None-Match", known.etag());
+        }
         try {
             var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            if (known != null && response.statusCode() == 304) {
+                return new Response(200, known.body());
+            }
+            if (cacheable && response.statusCode() == 200 && response.body().length() <= CACHED_LENGTH) {
+                response.headers().firstValue("ETag")
+                        .ifPresent(etag -> cache.put(key, new Cached(etag, response.body())));
+            }
             return new Response(response.statusCode(), response.body());
         }
         catch (IOException e) {

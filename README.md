@@ -16,13 +16,17 @@ The service is built on Spring Boot 4.2.1, Spring Modulith 2.2.0, Spring AI 2.1.
 
 ## How does Advisor Cloud work?
 
-### What jobs run on the hourly loop?
+### What jobs run continuously?
 
-| Job | UTC | Behavior |
+Three jobs go through all repositories of the configured organizations at the same time. Each job starts its next pass in the minute after it finished the last one.
+
+| Job | Starts at second | Behavior |
 | --- | --- | --- |
-| Advisor loop | Every hour at :00 | Runs Application Advisor for Maven and Gradle repositories. Proposes one upgrade step at a time, and patches only when no upgrade step remains. Opens tracked PRs and MRs. Closes and rebuilds its own proposal when it conflicts with a target that moved. |
-| Advisor verify | Every hour at :05 | Builds each tracked change against its current target, deploys it with `cf push` to a temporary space, runs integration and smoke tests, and updates the PR or MR with the results and commit status. |
-| Advisor promote | Every hour at :15 | Checks the last deploy, then evaluates tested pull requests and merges at most one per repository. Checks each `main` against the latest published release. When the commits differ, runs the available unit, integration, smoke, and end-to-end tests with a temporary CF deployment. Publishes a release for the tested SHA after the checks pass. |
+| Advisor loop | :00 | Runs Application Advisor for Maven and Gradle repositories. Proposes one upgrade step at a time, and patches only when no upgrade step remains. Opens tracked PRs and MRs. Closes and rebuilds its own proposal when it conflicts with a target that moved. |
+| Advisor verify | :20 | Builds each tracked change against its current target, deploys it with `cf push` to a temporary space, runs integration and smoke tests, and updates the PR or MR with the results and commit status. |
+| Advisor promote | :40 | Checks the last deploy, then evaluates tested pull requests and merges at most one per repository. Checks each `main` against the latest published release. When the commits differ, runs the available unit, integration, smoke, and end-to-end tests with a temporary CF deployment. Publishes a release for the tested SHA after the checks pass. |
+
+A new commit, pull request, or test result is picked up in the next pass. Work that would give the same answer is not repeated right away: a failed test of `main`, a failed test of a pull request, an Advisor run, and a review with an unreachable model start again after an hour, or as soon as the commits change. `ADVISOR_RETRY_AFTER` changes that time. Advisor Promote merges and releases nothing in a repository while its newest release is still being deployed, so a failed deploy can be restored before other changes follow.
 
 A merge moves `main`. Advisor Promote verifies and tags the release candidate, and the tag starts the release and deploy workflows. The standard production path uses automated checks. GitHub pull requests can still be escalated through issues, and GitLab merge requests are merged by a maintainer.
 
@@ -44,7 +48,7 @@ GitLab merge requests are proposed and tested, and a person merges them.
 
 ### What happens when a test result goes stale?
 
-A result counts for one head commit and one target commit. When either moves, Advisor Verify sets `advisor-cloud/verify` back to pending and tests the change again. Advisor Promote merges one pull request per repository in a run, because the merge moves the target for the others. It compares both commits again right before it merges, and waits for the next run when something moved. A failed test is repeated up to three times for the same commits.
+A result counts for one head commit and one target commit. When either moves, Advisor Verify sets `advisor-cloud/verify` back to pending and tests the change again. Advisor Promote merges one pull request per repository in a run, because the merge moves the target for the others. It compares both commits again right before it merges, and waits for the next run when something moved. A failed test runs up to three times for the same commits, an hour apart.
 
 ### What happens when a deploy fails?
 
@@ -129,11 +133,11 @@ docker compose up -d
 docker compose logs -f advisor-cloud
 ```
 
-When the service is asked to stop, for example because a deploy replaces it, running jobs finish and no new ones start. That can take as long as the jobs do, and `stop_grace_period` in `compose.yaml` ends it after two hours. Docker reads that value from the container it stops, so a change applies from the deploy after the next one. Use `docker compose stop -t 30 advisor-cloud` to stop sooner. The next run cleans up a temporary space that was left behind.
+When the service is asked to stop, for example because a deploy replaces it, each job finishes the repository it is working on and starts nothing else. After the restart the jobs begin a new pass. Testing a repository can take many minutes, and `stop_grace_period` in `compose.yaml` ends it after two hours. Docker reads that value from the container it stops, so a change applies from the deploy after the next one. Use `docker compose stop -t 30 advisor-cloud` to stop sooner. The next run cleans up a temporary space that was left behind.
 
 Set `ADVISOR_CLOUD_ENABLED=false` to pause all jobs, `ADVISOR_CLOUD_MERGE=false` to pause merges, or `ADVISOR_CLOUD_RELEASE=false` to pause releases. The provided deployment template enables all three.
 
-### How do I run a job without waiting for the hour?
+### How do I run a job by hand?
 
 Run `bin/run-now` in the deployment directory with one or more of `loop`, `verify`, and `promote`. Jobs run in the order given.
 
@@ -142,9 +146,9 @@ Run `bin/run-now` in the deployment directory with one or more of `loop`, `verif
 ./bin/run-now loop verify promote
 ```
 
-The second example proposes changes, tests them, and then merges and releases what passed. Each command starts a temporary container from the service image with the same `.env`, streams its log, and exits when the jobs finish. The hourly service can keep running: per-repository locks keep both sides off the same repository. Advisor loop and Advisor verify skip a busy repository. Advisor promote handles the others first and then waits up to 30 minutes for the busy ones. The log names each repository it waits for or skips.
+The second example proposes changes, tests them, and then merges and releases what passed. Each command starts a temporary container from the service image with the same `.env`, streams its log, and exits when the jobs finish. The service can keep running: per-repository locks keep both sides off the same repository. Advisor loop and Advisor verify skip a busy repository. Advisor promote handles the others first and then waits up to a minute for the busy ones. The log names each repository it waits for or skips.
 
-A manual run works while `ADVISOR_CLOUD_ENABLED=false` and still follows `ADVISOR_CLOUD_MERGE` and `ADVISOR_CLOUD_RELEASE`. Failures in individual repositories are logged as warnings and do not change the exit code.
+A manual run repeats failed work without waiting for the hour. It works while `ADVISOR_CLOUD_ENABLED=false` and still follows `ADVISOR_CLOUD_MERGE` and `ADVISOR_CLOUD_RELEASE`. Failures in individual repositories are logged as warnings and do not change the exit code.
 
 ## How are repository tests and deployment run?
 

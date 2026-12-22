@@ -68,6 +68,19 @@ class AdvisorVerifyTest {
     }
 
     @Test
+    void spacesOutTheAttemptsForTheSameCommits() {
+        when(properties.retryAfter()).thenReturn(java.time.Duration.ofHours(1));
+        when(verification.run(workspace, "head", false)).thenReturn(FAILED);
+        verify.run();
+        verify.run();
+        verify(verification, times(1)).run(workspace, "head", false);
+
+        when(git.branch(workspace, "main")).thenReturn("moved");
+        verify.run();
+        verify(verification, times(2)).run(workspace, "head", false);
+    }
+
+    @Test
     void withdrawsTheResultAndTestsAgainWhenTheTargetMoves() {
         verify.run();
         verify.run();

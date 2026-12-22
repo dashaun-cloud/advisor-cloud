@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import cloud.dashaun.advisor.repository.FailedDeploy;
+import cloud.dashaun.advisor.repository.CloudProperties;
 import cloud.dashaun.advisor.repository.Fleet;
 import cloud.dashaun.advisor.repository.Fleet.Workspace;
 import cloud.dashaun.advisor.repository.ForgeApi;
@@ -39,7 +40,8 @@ class AdvisorLoopTest {
     private final PullRequestApi pullRequests = mock(PullRequestApi.class);
     private final GitWorkspace git = mock(GitWorkspace.class);
     private final ApplicationAdvisor advisor = mock(ApplicationAdvisor.class);
-    private final AdvisorLoop loop = new AdvisorLoop(fleet, forge, pullRequests, git, advisor);
+    private final CloudProperties properties = mock(CloudProperties.class);
+    private final AdvisorLoop loop = new AdvisorLoop(fleet, forge, pullRequests, git, advisor, properties);
     private final Repository repository = new Repository(Repository.Forge.GITHUB, "org/project", "main");
     private Workspace workspace;
 
@@ -56,6 +58,25 @@ class AdvisorLoopTest {
         when(git.branch(workspace, "main")).thenReturn("moved");
         when(git.branch(workspace, "upgrade")).thenReturn("head");
         when(git.head(workspace)).thenReturn("rebuilt");
+    }
+
+    @Test
+    void runsAdvisorOnceForACommitUntilThePauseEnds() {
+        StateFiles.write(TrackedChange.file(workspace), null);
+        when(git.head(workspace)).thenReturn("moved");
+        when(properties.retryAfter()).thenReturn(java.time.Duration.ofHours(1));
+        loop.run();
+        loop.run();
+        verify(advisor, org.mockito.Mockito.times(1)).apply(any(), any());
+
+        when(git.branch(workspace, "main")).thenReturn("newer");
+        when(git.head(workspace)).thenReturn("newer");
+        loop.run();
+        verify(advisor, org.mockito.Mockito.times(2)).apply(any(), any());
+
+        when(properties.retryAfter()).thenReturn(java.time.Duration.ZERO);
+        loop.run();
+        verify(advisor, org.mockito.Mockito.times(3)).apply(any(), any());
     }
 
     @Test

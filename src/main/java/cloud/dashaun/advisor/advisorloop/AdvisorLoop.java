@@ -1,5 +1,7 @@
 package cloud.dashaun.advisor.advisorloop;
 
+import cloud.dashaun.advisor.repository.Attempt;
+import cloud.dashaun.advisor.repository.CloudProperties;
 import cloud.dashaun.advisor.repository.FailedDeploy;
 import cloud.dashaun.advisor.repository.Fleet;
 import cloud.dashaun.advisor.repository.Fleet.Workspace;
@@ -30,14 +32,16 @@ class AdvisorLoop implements Job {
     private final PullRequestApi pullRequests;
     private final GitWorkspace git;
     private final ApplicationAdvisor advisor;
+    private final CloudProperties properties;
 
     AdvisorLoop(Fleet fleet, ForgeApi forge, PullRequestApi pullRequests, GitWorkspace git,
-            ApplicationAdvisor advisor) {
+            ApplicationAdvisor advisor, CloudProperties properties) {
         this.fleet = fleet;
         this.forge = forge;
         this.pullRequests = pullRequests;
         this.git = git;
         this.advisor = advisor;
+        this.properties = properties;
     }
 
     @Override
@@ -80,10 +84,15 @@ class AdvisorLoop implements Job {
             }
         }
 
+        // New Spring versions also arrive without a commit, so the same commit gets another run later.
+        if (Attempt.recent(workspace, "loop", base, properties.retryAfter())) {
+            return;
+        }
         git.checkout(workspace, base);
         if (!ApplicationAdvisor.supported(workspace.checkout())) {
             return;
         }
+        Attempt.save(workspace, "loop", base);
         advisor.apply(workspace.checkout(), () -> {
             git.commitChanges(workspace);
             return !base.equals(git.head(workspace));

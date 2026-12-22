@@ -130,6 +130,20 @@ class PrGatekeeperTest {
     }
 
     @Test
+    void asksAnUnreachableJudgeAgainOnlyAfterThePause() {
+        when(cloud.retryAfter()).thenReturn(java.time.Duration.ofHours(1));
+        replies.remove(GLM);
+        gatekeeper.review(workspace);
+        int asked = models().size();
+        gatekeeper.review(workspace);
+        assertThat(models()).hasSize(asked);
+
+        when(cloud.retryAfter()).thenReturn(java.time.Duration.ZERO);
+        gatekeeper.review(workspace);
+        assertThat(models()).hasSizeGreaterThan(asked);
+    }
+
+    @Test
     void mergesALowRiskChangeAfterOneJudge() {
         gatekeeper.review(workspace);
 

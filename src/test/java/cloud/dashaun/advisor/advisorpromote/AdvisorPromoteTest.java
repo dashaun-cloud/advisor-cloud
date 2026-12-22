@@ -56,6 +56,29 @@ class AdvisorPromoteTest {
     }
 
     @Test
+    void testsAFailedMainAgainOnlyAfterThePauseOrANewCommit() {
+        when(properties.retryAfter()).thenReturn(java.time.Duration.ofHours(1));
+        when(git.branch(workspace, "main")).thenReturn("candidate");
+        when(verification.run(eq(workspace), any(), eq(true))).thenReturn(new Verdict(List.of(new Verdict.Stage("Smoke", "failed", ""))));
+        advisorPromote.run();
+        advisorPromote.run();
+        verify(verification, org.mockito.Mockito.times(1)).run(workspace, "candidate", true);
+
+        when(git.branch(workspace, "main")).thenReturn("fixed");
+        advisorPromote.run();
+        verify(verification).run(workspace, "fixed", true);
+    }
+
+    @Test
+    void mergesAndReleasesNothingWhileTheNewestReleaseIsDeployed() {
+        when(git.branch(workspace, "main")).thenReturn("candidate");
+        when(recovery.deploying(workspace)).thenReturn(true);
+        advisorPromote.run();
+        verify(gatekeeper, never()).review(any());
+        verify(git, never()).pushTag(any(), any(), any());
+    }
+
+    @Test
     void publishesTheCommitThatPassed() {
         when(git.branch(workspace, "main")).thenReturn("candidate");
         advisorPromote.run();

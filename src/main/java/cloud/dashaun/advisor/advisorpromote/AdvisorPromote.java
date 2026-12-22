@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.regex.Pattern;
 
+import cloud.dashaun.advisor.repository.Attempt;
 import cloud.dashaun.advisor.repository.CloudProperties;
 import cloud.dashaun.advisor.repository.Fleet;
 import cloud.dashaun.advisor.repository.Fleet.Workspace;
@@ -25,8 +26,8 @@ class AdvisorPromote implements Job {
 
     private static final Logger log = LoggerFactory.getLogger(AdvisorPromote.class);
     private static final Pattern VERSION = Pattern.compile("v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)");
-    // Advisor Verify starts ten minutes earlier and can still be testing a repository.
-    private static final Duration PATIENCE = Duration.ofMinutes(30);
+    // Enough for a quick check by another job. A repository that is being tested gets its turn in the next pass.
+    private static final Duration PATIENCE = Duration.ofMinutes(1);
     private final Fleet fleet;
     private final ForgeApi forge;
     private final GitWorkspace git;
@@ -64,6 +65,10 @@ class AdvisorPromote implements Job {
         try {
             // Without the deploy state it is not known whether merges are on hold.
             recovery.check(workspace);
+            if (recovery.deploying(workspace)) {
+                log.info("{} waits for the deploy of its newest release", workspace.repository().slug());
+                return;
+            }
             gatekeeper.review(workspace);
         }
         catch (RuntimeException e) {
@@ -101,10 +106,14 @@ class AdvisorPromote implements Job {
             }
         }
 
+        if (Attempt.recent(workspace, "promote", main, properties.retryAfter())) {
+            return;
+        }
         git.checkout(workspace, main);
         var verdict = verification.run(workspace, main, true);
         StateFiles.write(workspace.state().resolve("promote-verdict.json"), verdict);
         if (!verdict.passed()) {
+            Attempt.save(workspace, "promote", main);
             log.warn("Release verification failed for {} at {}", workspace.repository().slug(), main);
             return;
         }

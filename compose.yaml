@@ -6,7 +6,12 @@ services:
     oom_score_adj: ${ADVISOR_OOM_SCORE_ADJ:-0}
     restart: unless-stopped
     init: true
-    # Lets running jobs finish before a deploy replaces the container.
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "5"
+    # Lets jobs finish their current repository before a deploy replaces the container.
     stop_grace_period: 2h
     read_only: true
     security_opt:

@@ -5,7 +5,7 @@ spring:
     scheduling:
       pool:
         size: 3
-      # Running jobs finish before the service stops. Keep this below stop_grace_period in compose.yaml.
+      # Jobs finish their current repository before the service stops. Keep this below stop_grace_period in compose.yaml.
       shutdown:
         await-termination: true
         await-termination-period: 110m
@@ -30,9 +30,12 @@ advisor-cloud:
   cf-username: ${ADVISOR_CF_USERNAME:}
   cf-password: ${ADVISOR_CF_PASSWORD:}
   cf-skip-ssl-validation: ${ADVISOR_CF_SKIP_SSL_VALIDATION:false}
-  advisor-cron: '0 0 * * * *'
-  verify-cron: '0 5 * * * *'
-  promote-cron: '0 15 * * * *'
+  # Each job starts a new pass in the minute after its last one finished. The offsets keep the jobs apart.
+  advisor-cron: '0 * * * * *'
+  verify-cron: '20 * * * * *'
+  promote-cron: '40 * * * * *'
+  # Failed tests, Advisor runs, and model reviews of the same commits repeat after this time.
+  retry-after: ${ADVISOR_RETRY_AFTER:1h}
   # Verification runs build code next to the service's credentials. Turn this on after builds are isolated.
   verify-pull-requests: ${ADVISOR_VERIFY_PULL_REQUESTS:false}
   run: ${ADVISOR_CLOUD_RUN:}
@@ -129,3 +132,4 @@ advisor-cloud:
   advisor-cron: '-'
   verify-cron: '-'
   promote-cron: '-'
+  retry-after: 0s
