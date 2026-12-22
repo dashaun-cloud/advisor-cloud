@@ -30,14 +30,14 @@ class RunNowTest {
 
     @Test
     void rejectsUnknownJobsBeforeRunningAny() {
-        assertThatThrownBy(() -> runNow("loop", "typo").run(null)).hasMessageContaining("[loop, traffic, verify]");
+        assertThatThrownBy(() -> runNow("loop", "typo").run(null)).hasMessageContaining("[loop, promote, verify]");
         assertThat(ran).isEmpty();
     }
 
     private RunNow runNow(String... requested) {
         var properties = mock(CloudProperties.class);
         when(properties.run()).thenReturn(List.of(requested));
-        return new RunNow(properties, List.of(job("loop"), job("verify"), job("traffic")));
+        return new RunNow(properties, List.of(job("loop"), job("verify"), job("promote")));
     }
 
     private Job job(String name) {

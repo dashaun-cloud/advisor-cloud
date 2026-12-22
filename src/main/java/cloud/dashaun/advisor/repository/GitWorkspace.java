@@ -65,6 +65,29 @@ public class GitWorkspace {
         return raw(workspace, Map.of(), "merge", "--no-commit", "--no-ff", base).passed();
     }
 
+    public boolean conflicts(Workspace workspace, String base, String head) {
+        var result = raw(workspace, Map.of(), "merge-tree", "--write-tree", base, head);
+        if (result.exitCode() > 1) {
+            result.require("Check for conflicts");
+        }
+        return !result.passed();
+    }
+
+    public List<String> changedFiles(Workspace workspace, String from, String to) {
+        return local(workspace, "diff", "--name-only", "--no-renames", from, to).lines().toList();
+    }
+
+    /** The release tag before a commit, or null when there is none. */
+    public String previousTag(Workspace workspace, String sha) {
+        var result = raw(workspace, Map.of(), "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", sha + "^");
+        return result.passed() ? result.output().strip() : null;
+    }
+
+    /** Creates a commit on top of {@code parent} with the files of {@code source}, without changing the checkout. */
+    public String restore(Workspace workspace, String source, String parent, String message) {
+        return local(workspace, "commit-tree", "--no-gpg-sign", source + "^{tree}", "-p", parent, "-m", message);
+    }
+
     public String head(Workspace workspace) {
         return local(workspace, "rev-parse", "HEAD");
     }

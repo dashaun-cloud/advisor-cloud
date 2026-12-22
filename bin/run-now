@@ -2,13 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ $# -eq 0 ]; then
-  echo "Usage: $0 {loop|verify|traffic}..." >&2
+  echo "Usage: $0 {loop|verify|promote}..." >&2
   exit 2
 fi
 for job in "$@"; do
   case "$job" in
-    loop|verify|traffic) ;;
-    *) echo "Unknown job '$job'. Use loop, verify, or traffic." >&2; exit 2 ;;
+    loop|verify|promote) ;;
+    *) echo "Unknown job '$job'. Use loop, verify, or promote." >&2; exit 2 ;;
   esac
 done
 jobs=$(IFS=,; echo "$*")

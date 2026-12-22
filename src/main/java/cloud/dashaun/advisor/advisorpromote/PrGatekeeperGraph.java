@@ -1,19 +1,21 @@
-package cloud.dashaun.advisor.trafficcop;
+package cloud.dashaun.advisor.advisorpromote;
 
 import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import cloud.dashaun.advisor.repository.CloudProperties;
 import cloud.dashaun.advisor.repository.ForgeApi;
 import cloud.dashaun.advisor.repository.PullRequestApi;
 import cloud.dashaun.advisor.repository.Repository;
-import cloud.dashaun.advisor.trafficcop.GatekeeperJudges.Triage;
-import cloud.dashaun.advisor.trafficcop.GatekeeperVerdict.Decision;
-import cloud.dashaun.advisor.trafficcop.PrEvaluationState.Evidence;
-import cloud.dashaun.advisor.trafficcop.PrEvaluationState.FinalDecision;
-import cloud.dashaun.advisor.trafficcop.PrEvaluationState.TriageDecision;
+import cloud.dashaun.advisor.advisorpromote.GatekeeperJudges.Triage;
+import cloud.dashaun.advisor.advisorpromote.GatekeeperVerdict.Decision;
+import cloud.dashaun.advisor.advisorpromote.PrEvaluationState.Evidence;
+import cloud.dashaun.advisor.advisorpromote.PrEvaluationState.FinalDecision;
+import cloud.dashaun.advisor.advisorpromote.PrEvaluationState.Testing;
+import cloud.dashaun.advisor.advisorpromote.PrEvaluationState.TriageDecision;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.agent.Agent;
@@ -26,6 +28,7 @@ import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
 
 /**
  * Evaluates one pull request:
@@ -63,9 +66,9 @@ class PrGatekeeperGraph {
         this.agent = builder.build();
     }
 
-    PrEvaluationState evaluate(Repository repository, int number, Integer escalationIssue) {
+    PrEvaluationState evaluate(Repository repository, int number, Testing testing, Integer escalationIssue) {
         // Stream model responses: the gateway's proxy drops requests that stay silent for 100 seconds.
-        try (var run = agent.run(PrEvaluationState.start(repository, number, escalationIssue),
+        try (var run = agent.run(PrEvaluationState.start(repository, number, testing, escalationIssue),
                 RunIdentification.random(), true)) {
             return run.output();
         }
@@ -95,11 +98,14 @@ class PrGatekeeperGraph {
                 .conditionalEdge(triage, humanInTheLoop, PrEvaluationState::escalated)
                 .edge(triage, primaryJudge)
                 .conditionalEdge(primaryJudge, humanInTheLoop, PrEvaluationState::escalated)
+                .conditionalEdge(primaryJudge, g.end, PrEvaluationState::waiting)
                 .conditionalEdge(primaryJudge, coJudge, rules::needsCoJudge)
                 .edge(primaryJudge, deterministicGate)
                 .conditionalEdge(coJudge, humanInTheLoop, PrEvaluationState::escalated)
+                .conditionalEdge(coJudge, g.end, PrEvaluationState::waiting)
                 .edge(coJudge, deterministicGate)
                 .conditionalEdge(deterministicGate, merge, state -> state.finalDecision() == FinalDecision.MERGE)
+                .conditionalEdge(deterministicGate, g.end, PrEvaluationState::waiting)
                 .conditionalEdge(deterministicGate, requestChanges,
                         state -> state.finalDecision() == FinalDecision.REQUEST_CHANGES)
                 .edge(deterministicGate, humanInTheLoop)
@@ -145,6 +151,9 @@ class PrGatekeeperGraph {
     }
 
     private PrEvaluationState triage(PrEvaluationState state, ExecutionContext context) {
+        if (rules.expectedUpgrade(state)) {
+            return state.withTriage(TriageDecision.STANDARD_REVIEW);
+        }
         Triage triage;
         try {
             triage = ask(judges.triage(), GatekeeperJudges.triagePrompt(state), context, "triage");
@@ -163,7 +172,7 @@ class PrGatekeeperGraph {
 
     private PrEvaluationState primaryJudge(PrEvaluationState state, ExecutionContext context) {
         try {
-            return state.withPrimary(ask(judges.primary(), GatekeeperJudges.judgePrompt(state), context, "primary"));
+            return state.withPrimary(ask(judges.primary(), GatekeeperJudges.judgePrompt(state, rules), context, "primary"));
         }
         catch (RuntimeException e) {
             return judgeFailed(state, properties.models().primaryJudge(), e);
@@ -173,7 +182,7 @@ class PrGatekeeperGraph {
     private PrEvaluationState coJudge(PrEvaluationState state, ExecutionContext context) {
         GatekeeperVerdict verdict;
         try {
-            verdict = ask(judges.coJudge(), GatekeeperJudges.judgePrompt(state), context, "co-judge");
+            verdict = ask(judges.coJudge(), GatekeeperJudges.judgePrompt(state, rules), context, "co-judge");
         }
         catch (RuntimeException e) {
             return judgeFailed(state, properties.models().coJudge(), e);
@@ -190,8 +199,13 @@ class PrGatekeeperGraph {
         return agent.nestedResult(prompt, context, name, ExecutionContextPropagation.ISOLATED).output();
     }
 
+    /** An unreadable verdict is a reason to escalate. An unreachable model says nothing about the change. */
     private static PrEvaluationState judgeFailed(PrEvaluationState state, String model, RuntimeException e) {
         log.warn("{} gave no usable verdict for {}#{}", model, state.repository().slug(), state.prNumber(), e);
+        if (Stream.iterate((Throwable) e, java.util.Objects::nonNull, Throwable::getCause).limit(20)
+                .noneMatch(JacksonException.class::isInstance)) {
+            return state.decide(FinalDecision.WAIT);
+        }
         return state.escalate(List.of(model + " did not return a usable verdict"));
     }
 
@@ -200,7 +214,12 @@ class PrGatekeeperGraph {
             return state.decide(FinalDecision.REQUEST_CHANGES);
         }
         var live = pullRequests.get(state.repository(), state.prNumber());
-        var blockers = rules.mergeBlockers(state, live, pullRequests.checks(state.repository(), live));
+        var checks = pullRequests.checks(state.repository(), live);
+        if (GatekeeperRules.stale(state, live, pullRequests.branchHead(state.repository(), live.base()), checks)) {
+            log.info("{}#{} or its target moved. It is tested again", state.repository().slug(), state.prNumber());
+            return state.decide(FinalDecision.WAIT);
+        }
+        var blockers = rules.mergeBlockers(state, live, checks);
         return blockers.isEmpty() ? state.decide(FinalDecision.MERGE) : state.escalate(blockers);
     }
 

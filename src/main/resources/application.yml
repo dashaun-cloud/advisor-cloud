@@ -9,9 +9,6 @@ spring:
     openai:
       base-url: ${ADVISOR_AI_URL:http://localhost:11434/v1}
       api-key: ${ADVISOR_AI_KEY:local}
-      chat:
-        options:
-          model: ${ADVISOR_AI_MODEL:qwen3.8-27b}
 
 advisor-cloud:
   enabled: ${ADVISOR_CLOUD_ENABLED:false}
@@ -31,10 +28,12 @@ advisor-cloud:
   cf-skip-ssl-validation: ${ADVISOR_CF_SKIP_SSL_VALIDATION:false}
   advisor-cron: '0 0 * * * *'
   verify-cron: '0 5 * * * *'
-  traffic-cron: '0 15 * * * *'
+  promote-cron: '0 15 * * * *'
+  # Verification runs build code next to the service's credentials. Turn this on after builds are isolated.
+  verify-pull-requests: ${ADVISOR_VERIFY_PULL_REQUESTS:false}
   run: ${ADVISOR_CLOUD_RUN:}
   gatekeeper:
-    enabled: ${ADVISOR_GATEKEEPER_ENABLED:false}
+    enabled: ${ADVISOR_GATEKEEPER_ENABLED:true}
     models:
       triage: ${ADVISOR_TRIAGE_MODEL:inkling-2-mini:latest}
       primary-judge: ${ADVISOR_JUDGE_MODEL:GLM-5.3-Flash}
@@ -50,7 +49,16 @@ advisor-cloud:
     escalation-label: needs-human-review
     reviewer: dashaun
     delete-branch: ${ADVISOR_GATEKEEPER_DELETE_BRANCH:false}
-    # Patterns ignore case. These always go to the reviewer.
+    # The pipeline itself. High-risk paths here need two judges instead of the reviewer, who is only informed.
+    self-repositories: dashaun-cloud/advisor-cloud,dashaun-cloud/.github
+    # What a routine Advisor upgrade touches. A manifest also counts when only its Java version changed.
+    advisor-paths:
+      - "**/pom.xml"
+      - "**/*.gradle"
+      - "**/*.gradle.kts"
+      - "**/gradle.properties"
+      - "**/libs.versions.toml"
+    # Patterns ignore case. These always go to the reviewer, except in Advisor upgrades and the pipeline itself.
     high-risk-paths:
       - .github/workflows/**
       - .github/actions/**
@@ -114,4 +122,4 @@ spring:
 advisor-cloud:
   advisor-cron: '-'
   verify-cron: '-'
-  traffic-cron: '-'
+  promote-cron: '-'

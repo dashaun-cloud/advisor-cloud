@@ -1,48 +1,43 @@
 package cloud.dashaun.advisor.advisorloop;
 
-import cloud.dashaun.advisor.advisorverify.VerificationRecord;
-import cloud.dashaun.advisor.repository.CloudProperties;
+import cloud.dashaun.advisor.repository.FailedDeploy;
 import cloud.dashaun.advisor.repository.Fleet;
 import cloud.dashaun.advisor.repository.Fleet.Workspace;
 import cloud.dashaun.advisor.repository.ForgeApi;
+import cloud.dashaun.advisor.repository.ForgeApi.Proposal;
 import cloud.dashaun.advisor.repository.GitWorkspace;
 import cloud.dashaun.advisor.repository.Job;
+import cloud.dashaun.advisor.repository.PullRequestApi;
 import cloud.dashaun.advisor.repository.StateFiles;
 import cloud.dashaun.advisor.repository.TrackedChange;
 
-import org.springframework.ai.agent.Agent;
-import org.springframework.ai.agent.chatclient.ChatClientAgent;
-import org.springframework.ai.chat.client.ChatClient;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+/**
+ * Proposes Application Advisor changes. Advisor Verify tests them and Advisor Promote merges them.
+ */
 @Component
 @ConditionalOnProperty(prefix = "advisor-cloud", name = "enabled", havingValue = "true")
 class AdvisorLoop implements Job {
 
+    private static final Logger log = LoggerFactory.getLogger(AdvisorLoop.class);
     private final Fleet fleet;
     private final ForgeApi forge;
+    private final PullRequestApi pullRequests;
     private final GitWorkspace git;
     private final ApplicationAdvisor advisor;
-    private final CloudProperties properties;
-    private final Agent<String, String> agent;
 
-    AdvisorLoop(Fleet fleet, ForgeApi forge, GitWorkspace git, ApplicationAdvisor advisor, CloudProperties properties,
-            ChatClient.Builder client) {
+    AdvisorLoop(Fleet fleet, ForgeApi forge, PullRequestApi pullRequests, GitWorkspace git,
+            ApplicationAdvisor advisor) {
         this.fleet = fleet;
         this.forge = forge;
+        this.pullRequests = pullRequests;
         this.git = git;
         this.advisor = advisor;
-        this.properties = properties;
-        this.agent = ChatClientAgent.of(client.defaultSystem("""
-                You review structured Cloud Foundry verification results for a dependency change.
-                Answer MERGE only when verification passed. Otherwise answer HOLD.
-                Return exactly one of those two words.
-                """).build());
-    }
-
-    record Decision(int number, String head, String text, long comment) {
     }
 
     @Override
@@ -60,21 +55,28 @@ class AdvisorLoop implements Job {
         var repo = workspace.repository();
         git.fetch(workspace);
         String base = git.branch(workspace, repo.defaultBranch());
-        if (base == null) {
+        if (base == null || deployFailureOpen(workspace)) {
             return;
         }
         var tracked = StateFiles.read(TrackedChange.file(workspace), TrackedChange.class);
         if (tracked != null) {
             var open = forge.proposals(repo, tracked.branch());
-            if (!open.isEmpty()) {
-                open.forEach(proposal -> decide(workspace, tracked, proposal, base));
-                return;
+            for (var proposal : open) {
+                if (!replaceable(workspace, tracked, proposal, base)) {
+                    return;
+                }
             }
-            if (tracked.originalBase().equals(base)) {
+            if (open.isEmpty() && tracked.originalBase().equals(base)) {
                 if (!tracked.opened()) {
                     publish(workspace, tracked);
                 }
                 return;
+            }
+            for (var proposal : open) {
+                forge.comment(repo, proposal.number(), null, "### Advisor Loop\n\n`" + proposal.base()
+                        + "` moved to `" + base + "` and this change no longer merges. Closing it. "
+                        + "Advisor Cloud proposes the upgrade again from the new commit.");
+                forge.close(repo, proposal);
             }
         }
 
@@ -95,70 +97,28 @@ class AdvisorLoop implements Job {
         }
     }
 
+    /** The upgrade may be what broke the deploy, so wait until someone or some agent closes the issue. */
+    private boolean deployFailureOpen(Workspace workspace) {
+        var failure = FailedDeploy.read(workspace);
+        if (failure == null || !failure.active()
+                && (failure.issue() == null || !pullRequests.issueOpen(workspace.repository(), failure.issue()))) {
+            return false;
+        }
+        log.info("No proposals for {} while the failed deploy of {} is open", workspace.repository().slug(), failure.tag());
+        return true;
+    }
+
+    /** Only an untouched change that conflicts with the target is rebuilt. Commits by others are kept. */
+    private boolean replaceable(Workspace workspace, TrackedChange tracked, Proposal proposal, String base) {
+        return tracked.matches(proposal) && proposal.head().equals(git.branch(workspace, proposal.branch()))
+                && !tracked.originalBase().equals(base) && git.conflicts(workspace, base, proposal.head());
+    }
+
     private void publish(Workspace workspace, TrackedChange tracked) {
         git.pushProposal(workspace, tracked.branch(), tracked.head());
         forge.propose(workspace.repository(), tracked.branch());
         StateFiles.write(TrackedChange.file(workspace), new TrackedChange(tracked.branch(), tracked.head(),
                 tracked.baseBranch(), tracked.originalBase(), true));
-    }
-
-    private void decide(Workspace workspace, TrackedChange change, ForgeApi.Proposal proposal, String base) {
-        var result = VerificationRecord.read(workspace);
-        if (!change.matches(proposal) || !proposal.head().equals(git.branch(workspace, proposal.branch()))) {
-            explain(workspace, proposal, "The source or target no longer matches the change created by Advisor Cloud.");
-            return;
-        }
-        if (result == null || !result.matches(proposal.number(), proposal.head(), base)) {
-            explain(workspace, proposal, "Waiting for verification of the current head and target commits.");
-            return;
-        }
-        if (!result.verdict().passed()) {
-            String failed = result.verdict().stages().stream().filter(stage -> stage.outcome().equals("failed"))
-                    .map(stage -> stage.name() + ": " + stage.detail()).findFirst().orElse("Verification did not pass.");
-            explain(workspace, proposal, "Verification failed. " + failed);
-            return;
-        }
-        if (!properties.merge()) {
-            explain(workspace, proposal, "Verification passed. Automatic merging is disabled.");
-            return;
-        }
-        String decision;
-        try {
-            String stages = result.verdict().stages().stream().map(stage -> stage.outcome())
-                    .reduce((first, second) -> first + ", " + second).orElse("");
-            decision = agent.result("Verification passed. Stage outcomes: " + stages).output();
-        }
-        catch (RuntimeException e) {
-            explain(workspace, proposal, "Verification passed. The merge agent is unavailable.");
-            return;
-        }
-        if (!"MERGE".equalsIgnoreCase(decision == null ? "" : decision.strip())) {
-            explain(workspace, proposal, "Verification passed. The agent did not approve the merge.");
-            return;
-        }
-
-        git.fetch(workspace);
-        if (!base.equals(git.branch(workspace, proposal.base()))) {
-            explain(workspace, proposal, "The target moved after verification. Waiting for the new test result.");
-        }
-        else if (!forge.proposals(workspace.repository(), change.branch()).contains(proposal)) {
-            explain(workspace, proposal, "The change request moved after verification. Waiting for the new test result.");
-        }
-        else if (!forge.merge(workspace.repository(), proposal)) {
-            explain(workspace, proposal, "The forge declined the merge. Check branch protection, approvals, and checks.");
-        }
-    }
-
-    private void explain(Workspace workspace, ForgeApi.Proposal proposal, String text) {
-        var state = workspace.state().resolve("merge-decision.json");
-        var previous = StateFiles.read(state, Decision.class);
-        boolean same = previous != null && previous.number() == proposal.number();
-        if (same && previous.head().equals(proposal.head()) && previous.text().equals(text)) {
-            return;
-        }
-        long comment = forge.comment(workspace.repository(), proposal.number(), same ? previous.comment() : null,
-                "### Advisor Loop\n\n" + text);
-        StateFiles.write(state, new Decision(proposal.number(), proposal.head(), text, comment));
     }
 
 }

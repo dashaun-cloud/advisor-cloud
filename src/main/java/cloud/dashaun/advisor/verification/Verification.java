@@ -72,16 +72,20 @@ public class Verification {
                 throw new IllegalStateException("Invalid java-version");
             }
             try (var deployment = cf.open(workspace)) {
-                URI url = deployment.push(artifact, manifest, java);
+                boolean web = !"false".equalsIgnoreCase(spec.getProperty("web", "true").strip());
+                URI url = deployment.push(artifact, manifest, java, web);
                 stages.add(passed("Deploy", "Cloud Foundry app started"));
-                var environment = Map.of("BASE_URL", url.toString(), "ADVISOR_APP_URL", url.toString());
+                Map<String, String> environment = web
+                        ? Map.of("BASE_URL", url.toString(), "ADVISOR_APP_URL", url.toString()) : Map.of();
 
                 running = "Integration";
                 suites(root, "integration", maven, gradleTasks, environment, stages);
                 running = "Smoke";
                 if (!suites(root, "smoke", maven, gradleTasks, environment, stages)) {
-                    health(url, spec.getProperty("health-path", "/actuator/health"));
-                    stages.add(passed("Smoke", "HTTP health probe"));
+                    if (web) {
+                        health(url, spec.getProperty("health-path", "/actuator/health"));
+                    }
+                    stages.add(passed("Smoke", web ? "HTTP health probe" : "The process kept running"));
                 }
                 if (release) {
                     running = "End to end";
@@ -106,7 +110,10 @@ public class Verification {
         if (maven) {
             boolean profile = profile(root, name);
             if (profile || name.equals("integration")) {
-                var args = new ArrayList<>(List.of("verify", "-DbaseUrl=" + env.get("BASE_URL")));
+                var args = new ArrayList<>(List.of("verify"));
+                if (env.containsKey("BASE_URL")) {
+                    args.add("-DbaseUrl=" + env.get("BASE_URL"));
+                }
                 if (profile) {
                     args.add("-P" + name);
                 }
@@ -118,7 +125,11 @@ public class Verification {
         String task = name + "Test";
         if (Pattern.compile("(?m)^(?:" + task + "|" + name + ")(?: - |$)").matcher(gradleTasks).find()) {
             String selected = Pattern.compile("(?m)^" + task + "(?: - |$)").matcher(gradleTasks).find() ? task : name;
-            tools.gradle(root, env, selected, "-DbaseUrl=" + env.get("BASE_URL")).require("Gradle " + selected);
+            var args = new ArrayList<>(List.of(selected));
+            if (env.containsKey("BASE_URL")) {
+                args.add("-DbaseUrl=" + env.get("BASE_URL"));
+            }
+            tools.gradle(root, env, args.toArray(String[]::new)).require("Gradle " + selected);
             stages.add(passed(name, "Gradle " + selected));
             ran = true;
         }

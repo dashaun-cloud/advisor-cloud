@@ -60,6 +60,33 @@ class CloudFoundryTest {
             .hasMessageContaining("password");
     }
 
+    @Test
+    void keepsTheTestCopyOutOfTheEurekaRegistryAndExplainsAFailedStart() throws Exception {
+        when(commands.run(any(), any(), any(Duration.class), any())).thenAnswer(call -> {
+            List<String> args = call.getArgument(3);
+            runs.add(args);
+            return switch (args.get(1)) {
+                case "start" -> new Commands.Result(1, "FAILED");
+                case "logs" -> new Commands.Result(0, "x [APP/PROC/WEB/0] OUT Exit status 137");
+                default -> new Commands.Result(0, "");
+            };
+        });
+        var deployment = new CloudFoundry(properties("advisor-cloud", "secret", true), commands).open(workspace());
+        assertThatThrownBy(() -> deployment.push(null, null, "11", true))
+            .hasMessage("cf start failed: the application exited with status 137");
+
+        assertThat(runs).contains(List.of("cf", "set-env", "verify", "EUREKA_CLIENT_REGISTERWITHEUREKA", "false"),
+                List.of("cf", "set-env", "verify", "EUREKA_CLIENT_FETCHREGISTRY", "false"));
+        assertThat(state.resolve("cf-failure.log")).content().contains("FAILED", "Exit status 137");
+    }
+
+    @Test
+    void explainsWhyAnAppDidNotStart() {
+        assertThat(CloudFoundry.reason("APPLICATION FAILED TO START")).isEqualTo("the application failed to start");
+        assertThat(CloudFoundry.reason("[CELL/SSHD/0] OUT Exit status 0"))
+            .isEqualTo("the application was not healthy within 180 seconds");
+    }
+
     private void answer(int authExitCode) {
         when(commands.run(any(), any(), any(Duration.class), any())).thenAnswer(call -> {
             List<String> args = call.getArgument(3);
@@ -71,7 +98,7 @@ class CloudFoundryTest {
 
     private CloudProperties properties(String username, String password, boolean skipSsl) {
         return new CloudProperties(true, false, false, state, state, "", "", List.of(), List.of(), "advisor-cloud",
-                API, state.resolve("missing.json"), username, password, skipSsl, List.of());
+                API, state.resolve("missing.json"), username, password, skipSsl, false, List.of());
     }
 
     private Workspace workspace() {

@@ -142,6 +142,11 @@ public class PullRequestApi {
         return required;
     }
 
+    /** The commit a branch points to now. A pull request's own base SHA can lag behind it. */
+    public String branchHead(Repository repo, String branch) {
+        return read(repo, "/branches/" + encode(branch), "Get branch").path("commit").path("sha").asString();
+    }
+
     /** The login that most recently applied the label, or null. */
     public String labeledBy(Repository repo, int number, String label) {
         return forge.list(GITHUB, project(repo) + "/issues/" + number + "/events").stream()

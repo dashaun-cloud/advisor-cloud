@@ -1,8 +1,8 @@
-package cloud.dashaun.advisor.trafficcop;
+package cloud.dashaun.advisor.advisorpromote;
 
 import java.util.List;
 
-import cloud.dashaun.advisor.trafficcop.GatekeeperVerdict.Finding;
+import cloud.dashaun.advisor.advisorpromote.GatekeeperVerdict.Finding;
 
 /**
  * Markdown for pull request comments and escalation issues. Model and pull request text cannot mention people.
@@ -15,13 +15,13 @@ final class GatekeeperReport {
     }
 
     static String merge(PrEvaluationState state, GatekeeperProperties properties, boolean merging) {
-        return limit("### Traffic Cop: approved\n\nCommit `" + state.evidence().headSha() + "` passed every gate. "
+        return limit("### Advisor Promote: approved\n\nCommit `" + state.evidence().headSha() + "` passed every gate. "
                 + (merging ? "Requesting the merge." : "Automatic merging is disabled.") + "\n\n"
                 + verdicts(state, properties) + findings(state, false));
     }
 
     static String requestChanges(PrEvaluationState state, GatekeeperProperties properties) {
-        return limit("### Traffic Cop: changes requested\n\nCommit `" + state.evidence().headSha()
+        return limit("### Advisor Promote: changes requested\n\nCommit `" + state.evidence().headSha()
                 + "` was not merged.\n\n" + verdicts(state, properties) + comments(state) + findings(state, false));
     }
 
@@ -32,7 +32,7 @@ final class GatekeeperReport {
     }
 
     static String escalation(PrEvaluationState state, GatekeeperProperties properties) {
-        var body = new StringBuilder("@").append(properties.reviewer()).append(" Traffic Cop stopped before merging #")
+        var body = new StringBuilder("@").append(properties.reviewer()).append(" Advisor Promote stopped before merging #")
                 .append(state.prNumber()).append(" at commit `").append(state.evidence().headSha())
                 .append("`. The pull request itself is unchanged.\n\n**Risk tier:** ").append(riskTier(state))
                 .append("\n\n**Why it stopped**\n\n");

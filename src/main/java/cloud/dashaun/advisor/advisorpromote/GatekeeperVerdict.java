@@ -1,4 +1,4 @@
-package cloud.dashaun.advisor.trafficcop;
+package cloud.dashaun.advisor.advisorpromote;
 
 import java.util.List;
 import java.util.Objects;

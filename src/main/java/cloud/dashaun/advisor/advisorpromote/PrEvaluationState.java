@@ -1,4 +1,4 @@
-package cloud.dashaun.advisor.trafficcop;
+package cloud.dashaun.advisor.advisorpromote;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -9,14 +9,17 @@ import cloud.dashaun.advisor.repository.PullRequestApi.Check;
 import cloud.dashaun.advisor.repository.PullRequestApi.PullRequest;
 import cloud.dashaun.advisor.repository.PullRequestApi.Scan;
 import cloud.dashaun.advisor.repository.Repository;
+import cloud.dashaun.advisor.verification.Verdict;
 
 /**
  * State passed between graph nodes. Each node returns a new instance.
  *
+ * @param testing the Cloud Foundry test result this evaluation relies on
  * @param evidence what {@code collectContextNode} fetched, null before it runs
  * @param escalationIssue the issue tracking an escalation of this pull request, if there is one
  */
-record PrEvaluationState(Repository repository, int prNumber, Evidence evidence, TriageDecision triageDecision,
+record PrEvaluationState(Repository repository, int prNumber, Testing testing, Evidence evidence,
+        TriageDecision triageDecision,
         GatekeeperVerdict primaryVerdict, GatekeeperVerdict coJudgeVerdict, FinalDecision finalDecision,
         List<String> escalationReasons, Integer escalationIssue) {
 
@@ -25,7 +28,16 @@ record PrEvaluationState(Repository repository, int prNumber, Evidence evidence,
     }
 
     enum FinalDecision {
-        MERGE, REQUEST_CHANGES, ESCALATE_TO_HUMAN
+        MERGE, REQUEST_CHANGES, ESCALATE_TO_HUMAN,
+        /** Nothing is wrong with the change, but the evaluation has to run again later. */
+        WAIT
+    }
+
+    /**
+     * @param base the target commit the change was tested against
+     * @param advisorChange whether the head is the exact commit that Advisor Cloud pushed
+     */
+    record Testing(String base, Verdict verdict, boolean advisorChange) {
     }
 
     /**
@@ -50,8 +62,13 @@ record PrEvaluationState(Repository repository, int prNumber, Evidence evidence,
 
     }
 
-    static PrEvaluationState start(Repository repository, int prNumber, Integer escalationIssue) {
-        return new PrEvaluationState(repository, prNumber, null, null, null, null, null, List.of(), escalationIssue);
+    static PrEvaluationState start(Repository repository, int prNumber, Testing testing, Integer escalationIssue) {
+        return new PrEvaluationState(repository, prNumber, testing, null, null, null, null, null, List.of(),
+                escalationIssue);
+    }
+
+    boolean waiting() {
+        return finalDecision == FinalDecision.WAIT;
     }
 
     boolean escalated() {
@@ -63,27 +80,27 @@ record PrEvaluationState(Repository repository, int prNumber, Evidence evidence,
     }
 
     PrEvaluationState withEvidence(Evidence value) {
-        return new PrEvaluationState(repository, prNumber, value, triageDecision, primaryVerdict, coJudgeVerdict,
+        return new PrEvaluationState(repository, prNumber, testing, value, triageDecision, primaryVerdict, coJudgeVerdict,
                 finalDecision, escalationReasons, escalationIssue);
     }
 
     PrEvaluationState withTriage(TriageDecision value) {
-        return new PrEvaluationState(repository, prNumber, evidence, value, primaryVerdict, coJudgeVerdict,
+        return new PrEvaluationState(repository, prNumber, testing, evidence, value, primaryVerdict, coJudgeVerdict,
                 finalDecision, escalationReasons, escalationIssue);
     }
 
     PrEvaluationState withPrimary(GatekeeperVerdict value) {
-        return new PrEvaluationState(repository, prNumber, evidence, triageDecision, value, coJudgeVerdict,
+        return new PrEvaluationState(repository, prNumber, testing, evidence, triageDecision, value, coJudgeVerdict,
                 finalDecision, escalationReasons, escalationIssue);
     }
 
     PrEvaluationState withCoJudge(GatekeeperVerdict value) {
-        return new PrEvaluationState(repository, prNumber, evidence, triageDecision, primaryVerdict, value,
+        return new PrEvaluationState(repository, prNumber, testing, evidence, triageDecision, primaryVerdict, value,
                 finalDecision, escalationReasons, escalationIssue);
     }
 
     PrEvaluationState decide(FinalDecision value) {
-        return new PrEvaluationState(repository, prNumber, evidence, triageDecision, primaryVerdict, coJudgeVerdict,
+        return new PrEvaluationState(repository, prNumber, testing, evidence, triageDecision, primaryVerdict, coJudgeVerdict,
                 value, escalationReasons, escalationIssue);
     }
 
@@ -93,12 +110,12 @@ record PrEvaluationState(Repository repository, int prNumber, Evidence evidence,
         }
         var all = new ArrayList<>(escalationReasons);
         all.addAll(reasons);
-        return new PrEvaluationState(repository, prNumber, evidence, triageDecision, primaryVerdict, coJudgeVerdict,
+        return new PrEvaluationState(repository, prNumber, testing, evidence, triageDecision, primaryVerdict, coJudgeVerdict,
                 FinalDecision.ESCALATE_TO_HUMAN, List.copyOf(all), escalationIssue);
     }
 
     PrEvaluationState withIssue(int value) {
-        return new PrEvaluationState(repository, prNumber, evidence, triageDecision, primaryVerdict, coJudgeVerdict,
+        return new PrEvaluationState(repository, prNumber, testing, evidence, triageDecision, primaryVerdict, coJudgeVerdict,
                 finalDecision, escalationReasons, value);
     }
 

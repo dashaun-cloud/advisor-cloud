@@ -1,4 +1,4 @@
-package cloud.dashaun.advisor.trafficcop;
+package cloud.dashaun.advisor.advisorpromote;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -7,7 +7,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import cloud.dashaun.advisor.advisorverify.VerificationRecord;
 import cloud.dashaun.advisor.repository.CloudProperties;
+import cloud.dashaun.advisor.repository.FailedDeploy;
 import cloud.dashaun.advisor.repository.Fleet.Workspace;
 import cloud.dashaun.advisor.repository.ForgeApi;
 import cloud.dashaun.advisor.repository.PullRequestApi;
@@ -18,6 +20,9 @@ import cloud.dashaun.advisor.repository.PullRequestApi.PullRequest;
 import cloud.dashaun.advisor.repository.PullRequestApi.Scan;
 import cloud.dashaun.advisor.repository.PullRequestApi.ScanStatus;
 import cloud.dashaun.advisor.repository.Repository;
+import cloud.dashaun.advisor.repository.StateFiles;
+import cloud.dashaun.advisor.repository.TrackedChange;
+import cloud.dashaun.advisor.verification.Verdict;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -42,6 +47,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -52,6 +58,21 @@ class PrGatekeeperTest {
 
     private static final String HEAD = "a".repeat(40);
     private static final String MOVED = "b".repeat(40);
+    private static final String BASE = "c".repeat(40);
+    private static final String JAVA_UPGRADE = """
+            diff --git a/pom.xml b/pom.xml
+            --- a/pom.xml
+            +++ b/pom.xml
+            @@ -1 +1 @@
+            -<java.version>1.8</java.version>
+            +<java.version>11</java.version>
+            diff --git a/manifest.yml b/manifest.yml
+            --- a/manifest.yml
+            +++ b/manifest.yml
+            @@ -14 +14 @@
+            -    JBP_CONFIG_OPEN_JDK_JRE: '{ jre: { version: 8.0.+ } }'
+            +    JBP_CONFIG_OPEN_JDK_JRE: '{ jre: { version: 11.0.+ } }'
+            """;
     private static final String TRIAGE = "inkling-2-mini:latest";
     private static final String GLM = "GLM-5.3-Flash";
     private static final String QWEN = "Qwen4-35B-A3B";
@@ -78,15 +99,9 @@ class PrGatekeeperTest {
         // The documents after the first one belong to profiles.
         environment.getPropertySources().addLast(
                 new YamlPropertySourceLoader().load("application", new ClassPathResource("application.yml")).getFirst());
-        environment.getSystemProperties().put("ADVISOR_GATEKEEPER_ENABLED", "true");
-        GatekeeperProperties properties;
-        try {
-            properties = Binder.get(environment).bind("advisor-cloud.gatekeeper", GatekeeperProperties.class).get();
-        }
-        finally {
-            environment.getSystemProperties().remove("ADVISOR_GATEKEEPER_ENABLED");
-        }
-        var graph = new PrGatekeeperGraph(pullRequests, forge, new GatekeeperRules(properties),
+        var properties = Binder.get(environment).bind("advisor-cloud.gatekeeper", GatekeeperProperties.class).get();
+        var rules = new GatekeeperRules(properties);
+        var graph = new PrGatekeeperGraph(pullRequests, forge, rules,
                 new GatekeeperJudges(ChatClient.builder(new FakeGateway()), properties), properties, cloud,
                 List.of(new NodeListener() {
                     @Override
@@ -94,7 +109,7 @@ class PrGatekeeperTest {
                         nodes.add(event.node());
                     }
                 }));
-        gatekeeper = new PrGatekeeper(pullRequests, graph, properties);
+        gatekeeper = new PrGatekeeper(pullRequests, forge, graph, rules, properties, cloud);
 
         when(cloud.merge()).thenReturn(true);
         when(forge.merge(any(), any())).thenReturn(true);
@@ -105,6 +120,8 @@ class PrGatekeeperTest {
         when(pullRequests.staticAnalysis(repository, 7)).thenReturn(CLEAN);
         when(pullRequests.dependencies(eq(repository), any())).thenReturn(CLEAN);
         when(pullRequests.secrets(repository)).thenReturn(CLEAN);
+        when(pullRequests.branchHead(any(), eq("main"))).thenReturn(BASE);
+        tested(7, HEAD, BASE, "passed");
         pullRequest(HEAD);
         files(new ChangedFile("src/main/java/Value.java", null, 10, 2));
         replies.put(TRIAGE, triage("STANDARD_REVIEW"));
@@ -173,12 +190,156 @@ class PrGatekeeperTest {
     }
 
     @Test
-    void opensAnIssueWhenTheHeadMovesDuringTheEvaluation() {
+    void waitsWhenTheHeadMovesDuringTheEvaluation() {
         when(pullRequests.get(repository, 7)).thenReturn(pr(HEAD), pr(MOVED));
         gatekeeper.review(workspace);
 
-        assertThat(nodes).endsWith("deterministicGateNode", "humanInTheLoopNode");
-        assertThat(issue()).contains("@dashaun ", "SHA drift", MOVED);
+        assertThat(nodes).endsWith("deterministicGateNode");
+        verifyNoIssue();
+        verifyPullRequestUntouched();
+    }
+
+    @Test
+    void waitsWhenTheTargetMovesDuringTheEvaluationAndTriesAgain() {
+        when(pullRequests.branchHead(repository, "main")).thenReturn(BASE, MOVED, BASE);
+        gatekeeper.review(workspace);
+        verifyNoIssue();
+        verifyPullRequestUntouched();
+
+        gatekeeper.review(workspace);
+        verify(forge).merge(any(), any());
+    }
+
+    @Test
+    void opensAnIssueWhenAJudgeEvaluatedAnotherCommit() {
+        replies.put(GLM, verdict("MERGE", "LOW", 0.95).replace(HEAD, MOVED));
+        gatekeeper.review(workspace);
+        assertThat(issue()).contains("SHA drift", MOVED);
+        verifyPullRequestUntouched();
+    }
+
+    @Test
+    void evaluatesNothingWithoutPassedTestsOfTheCurrentCommits() {
+        tested(7, HEAD, MOVED, "passed");
+        gatekeeper.review(workspace);
+        tested(7, MOVED, BASE, "passed");
+        gatekeeper.review(workspace);
+        tested(7, HEAD, BASE, "failed");
+        gatekeeper.review(workspace);
+
+        assertThat(nodes).isEmpty();
+        verifyNoIssue();
+        verifyPullRequestUntouched();
+    }
+
+    @Test
+    void mergesOnePullRequestInARun() {
+        var other = new PullRequest(8, "Other", "Fixes #3", "dev", "other", "org/project", HEAD, "main", "base", true,
+                false, List.of());
+        when(pullRequests.open(repository)).thenReturn(List.of(pr(HEAD), other));
+        tested(8, HEAD, BASE, "passed");
+        gatekeeper.review(workspace);
+        verify(forge, times(1)).merge(any(), any());
+        verify(pullRequests, never()).get(repository, 8);
+    }
+
+    @Test
+    void reviewsAnExpectedAdvisorUpgradeWithOneJudgeAndNoTriage() {
+        advisorPushed(HEAD);
+        files(new ChangedFile("pom.xml", null, 1, 1), new ChangedFile("manifest.yml", null, 1, 1));
+        when(pullRequests.diff(repository, 7)).thenReturn(JAVA_UPGRADE);
+        replies.put(GLM, verdict("MERGE", "MEDIUM", 0.95));
+        gatekeeper.review(workspace);
+
+        assertThat(models()).containsExactly(GLM);
+        assertThat(prompts.getFirst().getContents()).contains("Advisor Cloud created this exact commit");
+        verify(forge).merge(any(), any());
+    }
+
+    @Test
+    void neverMergesAnAdvisorUpgradeThatTheJudgeRejects() {
+        advisorPushed(HEAD);
+        files(new ChangedFile("pom.xml", null, 1, 1));
+        replies.put(GLM, verdict("MERGE", "HIGH", 0.95));
+        gatekeeper.review(workspace);
+        assertThat(issue()).contains("HIGH risk");
+        verify(forge, never()).merge(any(), any());
+    }
+
+    @Test
+    void escalatesAnAdvisorChangeToAnythingElseInTheManifest() {
+        advisorPushed(HEAD);
+        files(new ChangedFile("manifest.yml", null, 2, 1));
+        when(pullRequests.diff(repository, 7)).thenReturn(JAVA_UPGRADE + "+  memory: 8G\n");
+        gatekeeper.review(workspace);
+        assertThat(issue()).contains("High-risk paths touched: manifest.yml");
+    }
+
+    @Test
+    void reviewsAnAdvisorChangeToSourceCodeInFull() {
+        advisorPushed(HEAD);
+        files(new ChangedFile("pom.xml", null, 1, 1), new ChangedFile("src/main/java/Value.java", null, 1, 1));
+        gatekeeper.review(workspace);
+        assertThat(models()).containsExactly(TRIAGE, GLM, QWEN);
+    }
+
+    @Test
+    void doesNotTrustACommitAddedToAnAdvisorBranch() {
+        advisorPushed(MOVED);
+        files(new ChangedFile("manifest.yml", null, 1, 1));
+        when(pullRequests.diff(repository, 7)).thenReturn(JAVA_UPGRADE);
+        gatekeeper.review(workspace);
+        assertThat(issue()).contains("High-risk paths touched: manifest.yml");
+    }
+
+    @Test
+    void holdsMergesAfterAFailedDeployExceptForTheFix() {
+        new FailedDeploy(1, "v0.1.1", 42, true).save(workspace);
+        gatekeeper.review(workspace);
+        assertThat(nodes).isEmpty();
+
+        new FailedDeploy(1, "v0.1.1", 3, true).save(workspace);
+        gatekeeper.review(workspace);
+        verify(forge).merge(any(), any());
+    }
+
+    @Test
+    void mergesATestedRestoreWithoutAJudge() {
+        new FailedDeploy(1, "v0.1.1", 42, true).save(workspace);
+        StateFiles.write(TrackedChange.restoreFile(workspace), new TrackedChange("feature", HEAD, "main", BASE, true));
+        gatekeeper.review(workspace);
+        assertThat(prompts).isEmpty();
+        verify(forge).merge(repository, new ForgeApi.Proposal(7, "feature", HEAD, "main"));
+    }
+
+    @Test
+    void informsTheReviewerOfAPipelineChangeAndAsksTwoJudgesInstead() {
+        var self = new Repository(Repository.Forge.GITHUB, "dashaun-cloud/advisor-cloud", "main");
+        workspace = new Workspace(self, temp.resolve("checkout"), temp);
+        var pr = new PullRequest(7, "Pin actions", "Fixes #3", "dev", "feature", self.slug(), HEAD, "main", "base",
+                true, false, List.of());
+        when(pullRequests.open(self)).thenReturn(List.of(pr));
+        when(pullRequests.get(self, 7)).thenReturn(pr);
+        when(pullRequests.files(self, 7)).thenReturn(List.of(new ChangedFile(".github/workflows/ci.yml", null, 1, 1)));
+        when(pullRequests.diff(self, 7)).thenReturn("+ x");
+        when(pullRequests.checks(eq(self), any())).thenReturn(List.of(new Check("build", CheckState.SUCCESS, true)));
+        when(pullRequests.staticAnalysis(self, 7)).thenReturn(CLEAN);
+        when(pullRequests.dependencies(eq(self), any())).thenReturn(CLEAN);
+        when(pullRequests.secrets(self)).thenReturn(CLEAN);
+        gatekeeper.review(workspace);
+
+        verify(forge).comment(eq(self), eq(7), isNull(), startsWith("@dashaun For information"));
+        assertThat(models()).containsExactly(TRIAGE, GLM, QWEN);
+        verify(forge).merge(eq(self), any());
+        verifyNoIssue();
+    }
+
+    @Test
+    void waitsWhenAJudgeIsUnreachable() {
+        replies.remove(GLM);
+        gatekeeper.review(workspace);
+        assertThat(nodes).endsWith("primaryJudgeNode");
+        verifyNoIssue();
         verifyPullRequestUntouched();
     }
 
@@ -200,8 +361,12 @@ class PrGatekeeperTest {
     void opensAnIssueWhenARequiredCheckDidNotPass() {
         when(pullRequests.checks(eq(repository), any())).thenReturn(List.of(new Check("build", CheckState.PENDING, true)));
         gatekeeper.review(workspace);
+        verifyNoIssue();
+
+        when(pullRequests.checks(eq(repository), any())).thenReturn(List.of(new Check("build", CheckState.FAILED, true)));
+        gatekeeper.review(workspace);
         assertThat(prompts).isEmpty();
-        assertThat(issue()).contains("Required check build is PENDING");
+        assertThat(issue()).contains("Required check build is FAILED");
     }
 
     @Test
@@ -267,21 +432,30 @@ class PrGatekeeperTest {
         verify(forge, never()).comment(any(), anyInt(), any(), any());
 
         pullRequest(MOVED);
+        tested(7, MOVED, BASE, "passed");
         gatekeeper.review(workspace);
         verify(pullRequests, times(1)).openIssue(any(), any(), any(), any());
         verify(forge).comment(eq(repository), eq(99), isNull(), any());
     }
 
     @Test
-    void leavesDraftsAndAdvisorProposalsAlone() {
+    void leavesDraftsAlone() {
         var pr = pr(HEAD);
         when(pullRequests.open(repository)).thenReturn(List.of(
-                new PullRequest(7, "[Advisor Cloud] Changes", "", "bot", "advisor-cloud/x", "org/project", HEAD, "main",
-                        "base", true, false, List.of()),
                 new PullRequest(7, pr.title(), pr.body(), "dev", "feature", "org/project", HEAD, "main", "base", true,
                         true, List.of())));
         gatekeeper.review(workspace);
         assertThat(nodes).isEmpty();
+    }
+
+    private void tested(int number, String head, String base, String deploy) {
+        StateFiles.write(temp.resolve("verification-" + number + ".json"), new VerificationRecord(number, head, base,
+                new Verdict(List.of(new Verdict.Stage("Deploy", deploy, ""), new Verdict.Stage("Smoke", "passed", ""))),
+                1, 1));
+    }
+
+    private void advisorPushed(String head) {
+        StateFiles.write(TrackedChange.file(workspace), new TrackedChange("feature", head, "main", BASE, true));
     }
 
     private void pullRequest(String head) {

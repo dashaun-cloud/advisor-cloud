@@ -1,6 +1,6 @@
 name: Release
 
-# The Advisor Cloud traffic cop pushes the release tag (vX.Y.Z) after it
+# Advisor Promote in Advisor Cloud pushes the release tag (vX.Y.Z) after it
 # verifies main. Delegates to the central isolated SLSA Build Level 3 reusable
 # workflow in dashaun-cloud/.github, which also builds the service image with
 # bin/build-image (Paketo Java plus the runtime tools buildpack) and publishes

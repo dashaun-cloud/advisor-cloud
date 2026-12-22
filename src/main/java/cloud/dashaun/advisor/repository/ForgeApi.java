@@ -72,9 +72,13 @@ public class ForgeApi {
     }
 
     public void propose(Repository repo, String branch) {
-        String title = TITLE_PREFIX + " Spring Application Advisor changes";
-        String body = "Advisor Verify will build this change, deploy it to an ephemeral Cloud Foundry space, "
-                + "and report the test results here.";
+        propose(repo, branch, "Spring Application Advisor changes",
+                "Advisor Verify will build this change, deploy it to an ephemeral Cloud Foundry space, "
+                        + "and report the test results here. Advisor Promote merges it when everything passes.");
+    }
+
+    public void propose(Repository repo, String branch, String summary, String body) {
+        String title = TITLE_PREFIX + " " + summary;
         if (repo.forge() == GITHUB) {
             send(repo, "POST", "/pulls", Map.of("head", branch, "base", repo.defaultBranch(), "title", title, "body", body));
         }
@@ -82,6 +86,12 @@ public class ForgeApi {
             send(repo, "POST", "/merge_requests", Map.of("source_branch", branch, "target_branch", repo.defaultBranch(),
                     "title", title, "description", body));
         }
+    }
+
+    public void close(Repository repo, Proposal proposal) {
+        boolean github = repo.forge() == GITHUB;
+        send(repo, github ? "PATCH" : "PUT", (github ? "/pulls/" : "/merge_requests/") + proposal.number(),
+                github ? Map.of("state", "closed") : Map.of("state_event", "close"));
     }
 
     public long comment(Repository repo, int id, Long previousComment, String body) {
@@ -99,8 +109,17 @@ public class ForgeApi {
 
     public void status(Repository repo, String sha, boolean passed) {
         boolean github = repo.forge() == GITHUB;
-        String state = passed ? "success" : github ? "failure" : "failed";
-        String description = passed ? "Cloud Foundry verification passed" : "Cloud Foundry verification failed";
+        status(repo, sha, passed ? "success" : github ? "failure" : "failed",
+                passed ? "Cloud Foundry verification passed" : "Cloud Foundry verification failed");
+    }
+
+    /** Withdraws an earlier result while the change is tested again. */
+    public void pending(Repository repo, String sha, String base) {
+        status(repo, sha, "pending", "Testing against " + base.substring(0, Math.min(12, base.length())));
+    }
+
+    private void status(Repository repo, String sha, String state, String description) {
+        boolean github = repo.forge() == GITHUB;
         send(repo, "POST", "/statuses/" + sha, Map.of("state", state, github ? "context" : "name",
                 "advisor-cloud/verify", "description", description));
     }

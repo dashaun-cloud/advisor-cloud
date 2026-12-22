@@ -6,7 +6,7 @@ import org.springframework.modulith.core.ApplicationModules;
 
 @SpringBootTest(properties = {
         "advisor-cloud.enabled=true", "advisor-cloud.advisor-cron=-", "advisor-cloud.verify-cron=-",
-        "advisor-cloud.traffic-cron=-"
+        "advisor-cloud.promote-cron=-"
 })
 class AdvisorCloudTest {
 

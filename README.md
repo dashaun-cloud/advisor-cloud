@@ -20,37 +20,70 @@ The service is built on Spring Boot 4.2.1, Spring Modulith 2.2.0, Spring AI 2.1.
 
 | Job | UTC | Behavior |
 | --- | --- | --- |
-| Advisor loop | Every hour at :00 | Runs Application Advisor for Maven and Gradle repositories. Proposes one upgrade step at a time, and patches only when no upgrade step remains. Opens tracked PRs and MRs. A Spring AI Agent reviews verification outcomes and approves merges. The service reports any reason it holds a change. |
-| Advisor verify | Every hour at :05 | Builds the tracked change against its current target, deploys it with `cf push` to a temporary space, runs integration and smoke tests, and updates the PR or MR with the results and commit status. |
-| Traffic cop | Every hour at :15 | Evaluates open pull requests when the gatekeeper is enabled. Checks each `main` against the latest published release. When the commits differ, runs the available unit, integration, smoke, and end-to-end tests with a temporary CF deployment. Publishes a release for the tested SHA after the checks pass. |
+| Advisor loop | Every hour at :00 | Runs Application Advisor for Maven and Gradle repositories. Proposes one upgrade step at a time, and patches only when no upgrade step remains. Opens tracked PRs and MRs. Closes and rebuilds its own proposal when it conflicts with a target that moved. |
+| Advisor verify | Every hour at :05 | Builds each tracked change against its current target, deploys it with `cf push` to a temporary space, runs integration and smoke tests, and updates the PR or MR with the results and commit status. |
+| Advisor promote | Every hour at :15 | Checks the last deploy, then evaluates tested pull requests and merges at most one per repository. Checks each `main` against the latest published release. When the commits differ, runs the available unit, integration, smoke, and end-to-end tests with a temporary CF deployment. Publishes a release for the tested SHA after the checks pass. |
+
+A merge moves `main`, Advisor Promote tests and tags it, and the tag starts the release and deploy workflows. No step waits for a person.
 
 ### How does it decide what to merge?
 
-The GitHub or GitLab merge call checks the verified head SHA. The service also fetches the target immediately before merging. Use each forge's up-to-date or merged-results branch protection for a server-side target check. Traffic cop starts at `v0.1.0` for repositories without releases and increments the patch number of an existing stable semantic version. A tag collision or a release tag outside `main` history stops publication for that repository.
+Every pull request needs a passed build, Cloud Foundry deploy, smoke test, and integration stage. How closely it is reviewed after that depends on who made it.
+
+| | Advisor upgrade | Any other pull request |
+| --- | --- | --- |
+| Tests, required checks, scans, size limit | Required | Required |
+| Linked issue | Not needed | Required |
+| Model review | One judge that looks for anything unexpected. A second one below 0.85 confidence | Triage and a full review, with a second judge for riskier changes |
+| Build files | Expected | Two judges |
+| Java version in `manifest*.yml` | Expected | Escalated, like every high-risk path |
+
+A pull request is an Advisor upgrade only when its head is the exact commit Advisor Cloud recorded when it pushed the branch, and only when it changes nothing but build files and the Java version. The title, author, and branch name do not count. One more commit on the branch removes the trust. An Advisor change to source code or configuration gets the full review without needing a linked issue.
+
+GitLab merge requests are proposed and tested, and a person merges them.
+
+### What happens when a test result goes stale?
+
+A result counts for one head commit and one target commit. When either moves, Advisor Verify sets `advisor-cloud/verify` back to pending and tests the change again. Advisor Promote merges one pull request per repository in a run, because the merge moves the target for the others. It compares both commits again right before it merges, and waits for the next run when something moved. A failed test is repeated up to three times for the same commits.
+
+### What happens when a deploy fails?
+
+The deploy workflow rolls the running app back. Advisor Promote then brings `main` back in line:
+
+1. It reruns the failed deploy once.
+2. When that fails too, it opens an issue and puts merges for the repository on hold. Only a pull request that closes the issue can merge.
+3. It proposes a change with the exact files of the previous release. The change is tested, merged, and released without a model review, and a healthy deploy ends the hold.
+4. Advisor Loop proposes no upgrades for the repository until the issue is closed, so the same upgrade does not return.
+
+It opens the issue without restoring anything when `main` already has newer commits, the release changed a database migration, or a check stopped the release before it reached the platform. If the next deploy fails as well, it mentions the reviewer in the issue and does not restore again.
 
 ### How does the pull request gatekeeper work?
 
-With `ADVISOR_GATEKEEPER_ENABLED=true`, Traffic Cop evaluates open GitHub pull requests that target the default branch before it looks at releases. It skips drafts and the changes Advisor Cloud proposes, which Advisor Verify and Advisor Loop handle. GitLab merge requests are not evaluated.
-
-The evaluation is a Spring AI Agent graph:
+Advisor Promote evaluates open GitHub pull requests that target the default branch, except drafts. The evaluation is a Spring AI Agent graph:
 
 | Node | Behavior |
 | --- | --- |
 | `collectContextNode` | Reads the change, checks, scans, linked issue, and the `AGENTS.md` and `CONTRIBUTING.md` of the base commit. It never runs code from the pull request. |
-| `hardStopCheckNode` | Escalates forks, high-risk paths, more than 12 files or 500 added plus deleted lines, required checks that did not pass, an open secret alert, and an added dependency with an unmitigated critical or high CVE. No model is called. |
-| `triageNode` | `inkling-2-mini:latest` picks a standard review, a consensus review, or an escalation. Build file changes always get a consensus review, and so does everything when triage fails. |
+| `hardStopCheckNode` | Escalates forks, high-risk paths, more than 12 files or 500 added plus deleted lines, failed checks, an open secret alert, and an added dependency with an unmitigated critical or high CVE. No model is called. |
+| `triageNode` | `inkling-2-mini:latest` picks a standard review, a consensus review, or an escalation. Build file changes always get a consensus review, and so does everything when triage fails. Skipped for Advisor upgrades. |
 | `primaryJudgeNode` | `GLM-5.3-Flash` returns a structured verdict. |
 | `coJudgeNode` | `Qwen4-35B-A3B` judges independently for consensus reviews, medium risk, and approvals below 0.85 confidence. Disagreement escalates. |
-| `deterministicGateNode` | Checks both verdicts, then fetches the head SHA and required checks again. |
+| `deterministicGateNode` | Checks the verdicts, then fetches the head, target, and required checks again. |
 | `mergeNode` | Comments on the pull request and squash merges it. |
 | `requestChangesNode` | Comments with the findings and does not merge. |
 | `humanInTheLoopNode` | Opens an issue that mentions the reviewer and leaves the pull request unchanged. The issue explains why the graph stopped and suggests ways to reduce the risk. Later escalations of the same pull request are added to that issue while it is open. |
 
-A pull request is evaluated again when its head, labels, or checks change. When the reviewer, `dashaun` by default, adds the `gatekeeper-size-override` label, the size limit no longer applies. The label has no effect when anyone else adds it.
+A pull request is evaluated again when its head, labels, or checks change. When a model cannot be reached, the pull request waits for the next run. When the reviewer, `dashaun` by default, adds the `gatekeeper-size-override` label, the size limit no longer applies. The label has no effect when anyone else adds it.
 
-A judge can only approve what it has evidence for. The repository needs CI checks on pull requests, the dependency graph, secret scanning, and code scanning, and the pull request needs a linked issue (`Fixes #12`). Missing evidence leads to an escalation. A branch that requires `advisor-cloud/verify` also escalates every pull request, because Advisor Verify only reports that status on changes from Advisor Cloud.
+Changes to this repository and to `dashaun-cloud/.github` have no reviewer gate. Advisor Promote mentions the reviewer once on the pull request for information, and high-risk paths there get two judges instead of an escalation.
 
-The limits, paths, labels, and reviewer are under `advisor-cloud.gatekeeper` in `application.yml`. The token needs to read checks, code scanning alerts, and secret scanning alerts, and to write issues, in addition to the permissions below. `ADVISOR_CLOUD_MERGE=false` keeps the evaluation and stops the merge.
+A judge can only approve what it has evidence for. For anything other than an Advisor upgrade, the repository needs the dependency graph, secret scanning, and code scanning, and the pull request needs a linked issue (`Fixes #12`). Missing evidence leads to an escalation.
+
+`ADVISOR_VERIFY_PULL_REQUESTS=true` makes Advisor Verify test pull requests from other authors, never from forks. Without a test result those pull requests wait. It is off by default because verification runs their build code in the container that holds the service's credentials.
+
+The limits, paths, labels, and reviewer are under `advisor-cloud.gatekeeper` in `application.yml`. The token needs to read checks, code scanning alerts, and secret scanning alerts, to write issues, and to read and rerun Actions workflows, in addition to the permissions below. `ADVISOR_CLOUD_MERGE=false` keeps the evaluation and stops merges and deploy recovery. `ADVISOR_GATEKEEPER_ENABLED=false` turns off both.
+
+Advisor promote starts at `v0.1.0` for repositories without releases and increments the patch number of an existing stable semantic version. A tag collision or a release tag outside `main` history stops publication for that repository.
 
 ## How do I build and run Advisor Cloud on kintsugi?
 
@@ -86,7 +119,7 @@ The Advisor Maven plugin stops a CLI call after 15 minutes, which a cold Maven c
 | `/srv/data/advisor-cloud/gradle` | Shared Gradle user home |
 | `/srv/data/advisor-cloud/state` | Repository locks, verification results, proposal and release state, and CF cleanup state |
 
-Configure a mode-0600 `.env` based on `.env.example`. Set the forge tokens, the dedicated CF verification org and API, and the local OpenAI-compatible model endpoint, model ID, and API key. The forge credentials need permission to discover repositories and create branches, changes, comments, statuses, tags, and releases. The CF account needs to create and delete spaces in the verification org, deploy temporary apps, and create marketplace services; Org Manager in a dedicated org covers this. Set `ADVISOR_CF_USERNAME` and `ADVISOR_CF_PASSWORD` for that account, and the service logs in again before each temporary space, so no token expires. Set `ADVISOR_CF_SKIP_SSL_VALIDATION=true` only for an API with a self-signed certificate on a private network. Without a username, the service copies the CF CLI config specified by `ADVISOR_CF_CONFIG_FILE` instead; the buildpack runtime user needs read access to it, and its refresh token expires. Compose mounts that file either way, so keep it present (`{}` is enough). Include `/v1` in the model URL, as in `https://agentrouter.dashaun.ai/v1`.
+Configure a mode-0600 `.env` based on `.env.example`. Set the forge tokens, the dedicated CF verification org and API, and the local OpenAI-compatible model endpoint and API key. The forge credentials need permission to discover repositories and create branches, changes, comments, statuses, tags, and releases. The CF account needs to create and delete spaces in the verification org, deploy temporary apps, and create marketplace services; Org Manager in a dedicated org covers this. Set `ADVISOR_CF_USERNAME` and `ADVISOR_CF_PASSWORD` for that account, and the service logs in again before each temporary space, so no token expires. Set `ADVISOR_CF_SKIP_SSL_VALIDATION=true` only for an API with a self-signed certificate on a private network. Without a username, the service copies the CF CLI config specified by `ADVISOR_CF_CONFIG_FILE` instead; the buildpack runtime user needs read access to it, and its refresh token expires. Compose mounts that file either way, so keep it present (`{}` is enough). Include `/v1` in the model URL, as in `https://agentrouter.dashaun.ai/v1`.
 
 Put the repository and mirror settings that serve `com.vmware.tanzu.spring:tanzu-spring-maven-plugin:1.0.2` and its Advisor dependencies in `/srv/data/advisor-cloud/home/.m2/settings.xml`. All projects share that Maven repository. Configure repository-specific Maven toolchains and test prerequisites before enabling their jobs. The service executes build and test code from the configured namespaces, so configure only repositories whose build code is trusted.
 
@@ -100,14 +133,14 @@ Set `ADVISOR_CLOUD_ENABLED=false` to pause all jobs, `ADVISOR_CLOUD_MERGE=false`
 
 ### How do I run a job without waiting for the hour?
 
-Run `bin/run-now` in the deployment directory with one or more of `loop`, `verify`, and `traffic`. Jobs run in the order given.
+Run `bin/run-now` in the deployment directory with one or more of `loop`, `verify`, and `promote`. Jobs run in the order given.
 
 ```bash
 ./bin/run-now loop
-./bin/run-now loop verify loop
+./bin/run-now loop verify promote
 ```
 
-The second example proposes changes, verifies them, and then merges the ones that passed, because the Advisor loop performs the merges. Each command starts a temporary container from the service image with the same `.env`, streams its log, and exits when the jobs finish. The hourly service can keep running: per-repository locks make either side skip a repository the other is working on, and the log names each skipped repository.
+The second example proposes changes, tests them, and then merges and releases what passed. Each command starts a temporary container from the service image with the same `.env`, streams its log, and exits when the jobs finish. The hourly service can keep running: per-repository locks make either side skip a repository the other is working on, and the log names each skipped repository.
 
 A manual run works while `ADVISOR_CLOUD_ENABLED=false` and still follows `ADVISOR_CLOUD_MERGE` and `ADVISOR_CLOUD_RELEASE`. Failures in individual repositories are logged as warnings and do not change the exit code.
 
@@ -121,13 +154,18 @@ The default deployment uses a single executable Spring Boot JAR from the build. 
 artifact=service/target/service.jar
 health-path=/actuator/health
 java-version=25
+web=true
 ```
+
+Set `web=false` for an app without an HTTP server. It gets no route, and the smoke test checks that the process keeps running. Maven's `verify` counts as the integration stage even when the repository has no integration tests.
+
+Every test copy runs with Eureka registration and registry fetch turned off, so it never joins a production registry. When `cf start` fails, the reason is in the report and the full app log is in `cf-failure.log` in the repository's state directory.
 
 A non-Java project may provide `manifest=ci/manifest-advisor.yml` and the same test scripts. The manifest must define a single app named `verify`, allow a random temporary route, and use dependencies available inside the ephemeral space. A missing deployable artifact or manifest blocks release.
 
 ## Advisor Cloud releases
 
-The traffic cop releases Advisor Cloud like every other repository: after it verifies a new `main` commit, it pushes the next `vMAJOR.MINOR.PATCH` tag. The tag triggers the [release workflow](.github/workflows/release.yml), which calls the central isolated SLSA Build Level 3 reusable workflow (`dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1.4`).
+Advisor Promote releases Advisor Cloud like every other repository: after it verifies a new `main` commit, it pushes the next `vMAJOR.MINOR.PATCH` tag. The tag triggers the [release workflow](.github/workflows/release.yml), which calls the central isolated SLSA Build Level 3 reusable workflow (`dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1.4`).
 
 CI builds the matching JAR against the tetsube Nexus mirror over Tailscale, verifies that the embedded CycloneDX SBOM matches, signs SLSA build provenance and SBOM attestations in an isolated signing job, publishes the JAR privately to `maven-releases` on tetsube Nexus, publishes only the SBOM, VEX files, Sigstore provenance bundle, and `SHA256SUMS` to the public GitHub Release, and submits the SBOM to OWASP Dependency-Track as `advisor-cloud`. It also builds the amd64 service image with `bin/build-image`, pushes it to the private GHCR package `ghcr.io/dashaun-cloud/advisor-cloud`, and attests its digest.
 

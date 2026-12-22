@@ -1,4 +1,4 @@
-package cloud.dashaun.advisor.trafficcop;
+package cloud.dashaun.advisor.advisorpromote;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -25,7 +25,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-class TrafficCopTest {
+class AdvisorPromoteTest {
 
     @TempDir
     Path temp;
@@ -36,7 +36,9 @@ class TrafficCopTest {
     private final Verification verification = mock(Verification.class);
     private final CloudProperties properties = mock(CloudProperties.class);
     private final PrGatekeeper gatekeeper = mock(PrGatekeeper.class);
-    private final TrafficCop trafficCop = new TrafficCop(fleet, forge, git, verification, properties, gatekeeper);
+    private final DeployRecovery recovery = mock(DeployRecovery.class);
+    private final AdvisorPromote advisorPromote = new AdvisorPromote(fleet, forge, git, verification, properties, gatekeeper,
+            recovery);
     private final Repository repository = new Repository(Repository.Forge.GITHUB, "org/project", "main");
 
     private Workspace workspace;
@@ -47,7 +49,7 @@ class TrafficCopTest {
         doAnswer(call -> {
             call.<java.util.function.Consumer<Workspace>>getArgument(1).accept(workspace);
             return null;
-        }).when(fleet).forEach(eq("traffic-cop"), any());
+        }).when(fleet).forEach(eq("advisor-promote"), any());
         when(properties.release()).thenReturn(true);
         when(verification.run(workspace, true)).thenReturn(new Verdict(List.of(
                 new Verdict.Stage("Deploy", "passed", ""), new Verdict.Stage("Smoke", "passed", ""))));
@@ -56,7 +58,7 @@ class TrafficCopTest {
     @Test
     void publishesTheCommitThatPassed() {
         when(git.branch(workspace, "main")).thenReturn("candidate");
-        trafficCop.run();
+        advisorPromote.run();
         verify(git).pushTag(workspace, "v0.1.0", "candidate");
         verify(forge).release(repository, "v0.1.0", "candidate");
     }
@@ -64,7 +66,7 @@ class TrafficCopTest {
     @Test
     void leavesMainUntaggedWhenItMovesDuringVerification() {
         when(git.branch(workspace, "main")).thenReturn("candidate", "new-head");
-        trafficCop.run();
+        advisorPromote.run();
         verify(git, never()).pushTag(any(), any(), any());
     }
 
@@ -72,7 +74,7 @@ class TrafficCopTest {
     void leavesMainUntaggedWhenVerificationFails() {
         when(git.branch(workspace, "main")).thenReturn("candidate");
         when(verification.run(workspace, true)).thenReturn(new Verdict(List.of(new Verdict.Stage("Smoke", "failed", ""))));
-        trafficCop.run();
+        advisorPromote.run();
         verify(git, never()).pushTag(any(), any(), any());
     }
 
@@ -80,14 +82,21 @@ class TrafficCopTest {
     void releasesWhenTheGatekeeperFails() {
         when(git.branch(workspace, "main")).thenReturn("candidate");
         doThrow(new IllegalStateException("GitHub is down")).when(gatekeeper).review(workspace);
-        trafficCop.run();
+        advisorPromote.run();
         verify(git).pushTag(workspace, "v0.1.0", "candidate");
     }
 
     @Test
+    void mergesNothingWhenTheDeployStateIsUnknown() {
+        doThrow(new IllegalStateException("GitHub is down")).when(recovery).check(workspace);
+        advisorPromote.run();
+        verify(gatekeeper, never()).review(any());
+    }
+
+    @Test
     void advancesTheExistingPatchVersion() {
-        assertThat(TrafficCop.nextTag("v1.2.3")).isEqualTo("v1.2.4");
-        assertThat(TrafficCop.nextTag("1.2.3")).isEqualTo("1.2.4");
+        assertThat(AdvisorPromote.nextTag("v1.2.3")).isEqualTo("v1.2.4");
+        assertThat(AdvisorPromote.nextTag("1.2.3")).isEqualTo("1.2.4");
     }
 
 }

@@ -1,4 +1,4 @@
-package cloud.dashaun.advisor.trafficcop;
+package cloud.dashaun.advisor.advisorpromote;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

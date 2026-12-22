@@ -1,10 +1,10 @@
-package cloud.dashaun.advisor.trafficcop;
+package cloud.dashaun.advisor.advisorpromote;
 
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 import cloud.dashaun.advisor.repository.PullRequestApi.Scan;
-import cloud.dashaun.advisor.trafficcop.PrEvaluationState.TriageDecision;
+import cloud.dashaun.advisor.advisorpromote.PrEvaluationState.TriageDecision;
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.chat.client.ChatClient;
@@ -92,17 +92,18 @@ class GatekeeperJudges {
         return summary(state, UUID.randomUUID().toString());
     }
 
-    static String judgePrompt(PrEvaluationState state) {
+    static String judgePrompt(PrEvaluationState state, GatekeeperRules rules) {
         var evidence = state.evidence();
         String marker = UUID.randomUUID().toString();
         String checks = evidence.ciChecks().stream()
                 .map(check -> check.name() + ": " + check.state() + (check.required() ? " (required)" : ""))
                 .collect(Collectors.joining("\n"));
-        return summary(state, marker)
+        return summary(state, marker) + trust(state, rules)
                 + block("LINKED ISSUE", marker, evidence.linkedIssue() == null ? "UNAVAILABLE: no linked issue"
                         : evidence.linkedIssue())
                 + block("REPOSITORY STANDARDS", marker, evidence.repoStandards())
                 + block("CI CHECKS", marker, checks)
+                + block("CLOUD FOUNDRY TESTS", marker, state.testing().verdict().markdown())
                 + block("STATIC ANALYSIS", marker, scan(evidence.qualityGateStatus()))
                 + block("DEPENDENCY CHANGES, CVE AND VEX", marker, scan(evidence.sbomAndVexStatus()))
                 + block("SECRET SCAN", marker, scan(evidence.secretScanStatus()))
@@ -118,10 +119,35 @@ class GatekeeperJudges {
         return "Repository: " + state.repository().slug() + "\nPull request: " + state.prNumber() + "\nHead SHA: "
                 + evidence.headSha() + "\nBase branch: " + pr.base() + "\nLines: +" + evidence.linesAdded() + " -"
                 + evidence.linesDeleted()
-                + "\nThe high-risk path and blast radius checks passed in code before this step.\n"
+                + "\nThe path and blast radius rules ran in code before this step, and the change may proceed.\n"
                 + block("TITLE, AUTHOR AND LABELS", marker, pr.title() + "\n" + pr.author() + "\n" + pr.labels())
                 + block("DESCRIPTION", marker, pr.body())
                 + block("FILES", marker, files);
+    }
+
+    /** Written by the gatekeeper and never by the pull request, so it stays outside the markers. */
+    private static String trust(PrEvaluationState state, GatekeeperRules rules) {
+        var text = new StringBuilder();
+        if (rules.expectedUpgrade(state)) {
+            text.append("""
+                    Advisor Cloud created this exact commit with OpenRewrite recipes. It is a routine upgrade of
+                    dependencies or the Java version, and the change was built, deployed, and tested. Look only for
+                    anything unexpected in such an upgrade. A linked issue is not needed, and scans marked
+                    UNAVAILABLE are not missing evidence: the release pipeline scans the SBOM before the deploy.
+                    Set the gates for those to true. Build files and the Java version in a manifest are expected.
+                    """);
+        }
+        else if (state.testing().advisorChange()) {
+            text.append("Advisor Cloud created this exact commit with OpenRewrite recipes, and it changes more than "
+                    + "build files. Review it in full. A linked issue is not needed and is not missing evidence.\n");
+        }
+        var risky = rules.highRiskPaths(state);
+        if (rules.self(state.repository()) && !risky.isEmpty()) {
+            text.append("This repository is part of the release pipeline, and the change touches high-risk paths: ")
+                    .append(String.join(", ", risky)).append(". No person reviews it. Set no_high_risk_paths to true "
+                            + "only if each of those changes is necessary, explained, and weakens no check or permission.\n");
+        }
+        return text.toString();
     }
 
     private static String scan(Scan scan) {

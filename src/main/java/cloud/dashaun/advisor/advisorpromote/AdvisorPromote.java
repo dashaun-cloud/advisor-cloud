@@ -1,4 +1,4 @@
-package cloud.dashaun.advisor.trafficcop;
+package cloud.dashaun.advisor.advisorpromote;
 
 import java.math.BigInteger;
 import java.nio.file.Path;
@@ -20,9 +20,9 @@ import org.springframework.stereotype.Component;
 
 @Component
 @ConditionalOnProperty(prefix = "advisor-cloud", name = "enabled", havingValue = "true")
-class TrafficCop implements Job {
+class AdvisorPromote implements Job {
 
-    private static final Logger log = LoggerFactory.getLogger(TrafficCop.class);
+    private static final Logger log = LoggerFactory.getLogger(AdvisorPromote.class);
     private static final Pattern VERSION = Pattern.compile("v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)");
     private final Fleet fleet;
     private final ForgeApi forge;
@@ -30,15 +30,17 @@ class TrafficCop implements Job {
     private final Verification verification;
     private final CloudProperties properties;
     private final PrGatekeeper gatekeeper;
+    private final DeployRecovery recovery;
 
-    TrafficCop(Fleet fleet, ForgeApi forge, GitWorkspace git, Verification verification, CloudProperties properties,
-            PrGatekeeper gatekeeper) {
+    AdvisorPromote(Fleet fleet, ForgeApi forge, GitWorkspace git, Verification verification, CloudProperties properties,
+            PrGatekeeper gatekeeper, DeployRecovery recovery) {
         this.fleet = fleet;
         this.forge = forge;
         this.git = git;
         this.verification = verification;
         this.properties = properties;
         this.gatekeeper = gatekeeper;
+        this.recovery = recovery;
     }
 
     record Pending(String tag, String sha) {
@@ -46,21 +48,23 @@ class TrafficCop implements Job {
 
     @Override
     public String name() {
-        return "traffic";
+        return "promote";
     }
 
     @Override
-    @Scheduled(cron = "${advisor-cloud.traffic-cron}", zone = "UTC")
+    @Scheduled(cron = "${advisor-cloud.promote-cron}", zone = "UTC")
     public void run() {
-        fleet.forEach("traffic-cop", this::patrol);
+        fleet.forEach("advisor-promote", this::patrol);
     }
 
     private void patrol(Workspace workspace) {
         try {
+            // Without the deploy state it is not known whether merges are on hold.
+            recovery.check(workspace);
             gatekeeper.review(workspace);
         }
         catch (RuntimeException e) {
-            log.warn("Gatekeeper could not review {}: {}", workspace.repository().slug(), e.getMessage());
+            log.warn("Could not review pull requests of {}: {}", workspace.repository().slug(), e.getMessage());
         }
         inspect(workspace);
     }
@@ -96,7 +100,7 @@ class TrafficCop implements Job {
 
         git.checkout(workspace, main);
         var verdict = verification.run(workspace, true);
-        StateFiles.write(workspace.state().resolve("traffic-verdict.json"), verdict);
+        StateFiles.write(workspace.state().resolve("promote-verdict.json"), verdict);
         if (!verdict.passed()) {
             log.warn("Release verification failed for {} at {}", workspace.repository().slug(), main);
             return;

@@ -1,15 +1,17 @@
-package cloud.dashaun.advisor.trafficcop;
+package cloud.dashaun.advisor.advisorpromote;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import cloud.dashaun.advisor.repository.PullRequestApi.Check;
 import cloud.dashaun.advisor.repository.PullRequestApi.CheckState;
 import cloud.dashaun.advisor.repository.PullRequestApi.PullRequest;
 import cloud.dashaun.advisor.repository.PullRequestApi.ScanStatus;
-import cloud.dashaun.advisor.trafficcop.GatekeeperVerdict.Decision;
-import cloud.dashaun.advisor.trafficcop.GatekeeperVerdict.RiskTier;
-import cloud.dashaun.advisor.trafficcop.PrEvaluationState.TriageDecision;
+import cloud.dashaun.advisor.advisorpromote.GatekeeperVerdict.Decision;
+import cloud.dashaun.advisor.advisorpromote.GatekeeperVerdict.RiskTier;
+import cloud.dashaun.advisor.advisorpromote.PrEvaluationState.TriageDecision;
+import cloud.dashaun.advisor.repository.Repository;
 import org.springframework.stereotype.Component;
 import org.springframework.util.AntPathMatcher;
 
@@ -19,6 +21,9 @@ import org.springframework.util.AntPathMatcher;
 @Component
 class GatekeeperRules {
 
+    private static final Pattern JAVA_VERSION_LINE = Pattern.compile(
+            "[+-]\\s*(?:-\\s*)?[\"']?(?:JBP_CONFIG_OPEN_JDK_JRE|BP_JVM_VERSION|BP_JAVA_VERSION)[\"']?\\s*:.*");
+    private static final Pattern MANIFEST = Pattern.compile("(?:.*/)?manifest[^/]*\\.ya?ml");
     private final GatekeeperProperties properties;
     private final AntPathMatcher paths = new AntPathMatcher();
 
@@ -31,12 +36,62 @@ class GatekeeperRules {
         return matches(properties.generatedPaths(), path);
     }
 
+    /**
+     * An upgrade that Advisor Cloud pushed itself and that only touches what upgrades touch. It gets a lighter
+     * review. Its tests, checks, and scans stay required.
+     */
+    boolean expectedUpgrade(PrEvaluationState state) {
+        return state.testing().advisorChange() && state.evidence().paths().stream()
+                .allMatch(path -> MANIFEST.matcher(path).matches() ? onlyJavaVersion(state.evidence().unifiedDiff(), path)
+                        : matches(properties.advisorPaths(), path));
+    }
+
+    /** Whether the repository is part of this pipeline. Its risky changes need two judges and no person. */
+    boolean self(Repository repository) {
+        return properties.selfRepositories().stream().anyMatch(repository.slug()::equalsIgnoreCase);
+    }
+
+    List<String> highRiskPaths(PrEvaluationState state) {
+        return state.evidence().paths().stream().filter(path -> matches(properties.highRiskPaths(), path)).toList();
+    }
+
+    private static boolean onlyJavaVersion(String diff, String path) {
+        if (diff == null) {
+            return false;
+        }
+        boolean inFile = false;
+        boolean inHunk = false;
+        boolean found = false;
+        for (String line : diff.split("\n")) {
+            if (line.startsWith("diff --git ")) {
+                inFile = line.equals("diff --git a/" + path + " b/" + path);
+                inHunk = false;
+            }
+            else if (inFile && line.startsWith("@@")) {
+                inHunk = true;
+            }
+            else if (inHunk && (line.startsWith("+") || line.startsWith("-"))) {
+                if (!JAVA_VERSION_LINE.matcher(line.stripTrailing()).matches()) {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        return found;
+    }
+
     boolean needsConsensus(PrEvaluationState state) {
-        return state.evidence().paths().stream().anyMatch(path -> matches(properties.consensusPaths(), path));
+        if (expectedUpgrade(state)) {
+            return false;
+        }
+        return self(state.repository()) && !highRiskPaths(state).isEmpty() || state.evidence().paths().stream().anyMatch(path -> matches(properties.consensusPaths(), path));
     }
 
     boolean needsCoJudge(PrEvaluationState state) {
         var verdict = state.primaryVerdict();
+        if (expectedUpgrade(state)) {
+            return verdict.decision() == Decision.MERGE && verdict.confidence() < properties.minConfidence();
+        }
         return state.triageDecision() == TriageDecision.MEDIUM_RISK_CONSENSUS
                 || verdict.decision() == Decision.MERGE
                 && (verdict.confidence() < properties.minConfidence() || verdict.riskTier() == RiskTier.MEDIUM);
@@ -49,8 +104,11 @@ class GatekeeperRules {
         if (!state.repository().slug().equalsIgnoreCase(pr.headRepository())) {
             reasons.add("The change comes from a fork");
         }
-        var risky = evidence.paths().stream().filter(path -> matches(properties.highRiskPaths(), path)).toList();
-        if (!risky.isEmpty()) {
+        if (!state.testing().verdict().passed()) {
+            reasons.add("The Cloud Foundry tests did not pass");
+        }
+        var risky = highRiskPaths(state);
+        if (!risky.isEmpty() && !expectedUpgrade(state) && !self(state.repository())) {
             reasons.add("High-risk paths touched: " + String.join(", ", risky));
         }
         int lines = evidence.linesAdded() + evidence.linesDeleted();
@@ -71,6 +129,17 @@ class GatekeeperRules {
             reasons.add("The change adds a dependency with an unmitigated CRITICAL or HIGH vulnerability");
         }
         return reasons;
+    }
+
+    /** Whether the evidence is out of date, so the change has to be tested and evaluated again. */
+    static boolean stale(PrEvaluationState state, PullRequest live, String liveBase, List<Check> liveChecks) {
+        return !live.head().equals(state.evidence().headSha()) || !liveBase.equals(state.testing().base())
+                || !live.open() || live.draft() || !live.base().equals(state.evidence().pullRequest().base())
+                || pending(liveChecks);
+    }
+
+    static boolean pending(List<Check> checks) {
+        return checks.stream().anyMatch(check -> check.required() && check.state() == CheckState.PENDING);
     }
 
     /** Reasons not to merge, given the pull request and checks as they are on GitHub now. */
@@ -96,12 +165,6 @@ class GatekeeperRules {
                 reasons.add("SHA drift: the judge evaluated " + verdict.evaluatedHeadSha() + " and the live head is "
                         + live.head());
             }
-        }
-        if (!live.head().equals(state.evidence().headSha())) {
-            reasons.add("The pull request received new commits during the evaluation");
-        }
-        if (!live.open() || live.draft() || !live.base().equals(state.evidence().pullRequest().base())) {
-            reasons.add("The pull request was closed, converted to a draft, or retargeted during the evaluation");
         }
         reasons.addAll(checkProblems(liveChecks));
         return reasons.stream().distinct().toList();
