@@ -127,9 +127,15 @@ A non-Java project may provide `manifest=ci/manifest-advisor.yml` and the same t
 
 ## Advisor Cloud releases
 
-Push a `vMAJOR.MINOR.PATCH` tag to trigger the [release workflow](.github/workflows/release.yml), which calls the central isolated SLSA Build Level 3 reusable workflow (`dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1`).
+The traffic cop releases Advisor Cloud like every other repository: after it verifies a new `main` commit, it pushes the next `vMAJOR.MINOR.PATCH` tag. The tag triggers the [release workflow](.github/workflows/release.yml), which calls the central isolated SLSA Build Level 3 reusable workflow (`dashaun-cloud/.github/.github/workflows/slsa-maven-release.yml@v1.4`).
 
-CI builds the matching JAR against the tetsube Nexus mirror over Tailscale, verifies that the embedded CycloneDX SBOM matches, signs SLSA build provenance and SBOM attestations in an isolated signing job, publishes the JAR privately to `maven-releases` on tetsube Nexus, publishes only the SBOM, VEX files, Sigstore provenance bundle, and `SHA256SUMS` to the public GitHub Release, and submits the SBOM to OWASP Dependency-Track as `advisor-cloud`.
+CI builds the matching JAR against the tetsube Nexus mirror over Tailscale, verifies that the embedded CycloneDX SBOM matches, signs SLSA build provenance and SBOM attestations in an isolated signing job, publishes the JAR privately to `maven-releases` on tetsube Nexus, publishes only the SBOM, VEX files, Sigstore provenance bundle, and `SHA256SUMS` to the public GitHub Release, and submits the SBOM to OWASP Dependency-Track as `advisor-cloud`. It also builds the amd64 service image with `bin/build-image`, pushes it to the private GHCR package `ghcr.io/dashaun-cloud/advisor-cloud`, and attests its digest.
+
+### How does a release reach kintsugi?
+
+[`deploy.yml`](.github/workflows/deploy.yml) runs after each successful release and calls the central `compose-deploy-verified.yml`. That workflow verifies the image digest's provenance and platform and runs the Dependency-Track review. It then connects to kintsugi over the tailnet with a key that can only run `~/.local/bin/compose-deploy --only advisor-cloud`. The script pulls that exact digest, sets `ADVISOR_CLOUD_IMAGE` in `~/advisor-cloud/.env`, and recreates the service. It waits for `Started AdvisorCloud` in the new container's log and for the container to keep running for 60 seconds. On failure it restores the previous image. A deploy restarts the service, so a job that is running at that moment stops and runs again at its next scheduled time.
+
+The host config is `~/.config/compose-deploy/advisor-cloud.conf`, and the deploy history is in `~/.config/compose-deploy/history.log`. To redeploy an existing release, run `gh workflow run deploy --repo dashaun-cloud/advisor-cloud -f tag=v0.1.2`. To go back to a hand-built image, remove `ADVISOR_CLOUD_IMAGE` from `.env`.
 
 ### How do I verify a release?
 
