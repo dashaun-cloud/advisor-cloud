@@ -67,6 +67,38 @@ class DeployRecoveryTest {
     }
 
     @Test
+    void waitsForARequestedRetryToShowUp() {
+        when(cloud.retryAfter()).thenReturn(java.time.Duration.ofHours(1));
+        when(deploys.retry(any(), any())).thenReturn(true);
+        run(1, 1, Outcome.FAILED);
+        run(1, 1, Outcome.FAILED);
+        verify(deploys, times(1)).retry(any(), any());
+        verifyNothingOpened();
+
+        run(1, 2, Outcome.FAILED);
+        verify(pullRequests, times(1)).openIssue(any(), any(), any(), any());
+    }
+
+    @Test
+    void knowsWhenTheNewestReleaseIsNotDeployedYet() {
+        Instant now = Instant.now();
+        when(deploys.publishedAt(repository, "v0.1.1")).thenReturn(now.minusSeconds(600));
+        assertThat(recovery.deploying(workspace)).as("no deploy workflow").isFalse();
+        assertThat(deploying(Outcome.RUNNING, now)).isTrue();
+        assertThat(deploying(Outcome.HEALTHY, now.minusSeconds(3600))).as("the release is still being built").isTrue();
+        assertThat(deploying(Outcome.HEALTHY, now.minusSeconds(60))).isFalse();
+        assertThat(deploying(Outcome.FAILED, now.minusSeconds(60))).isFalse();
+
+        when(deploys.publishedAt(repository, "v0.1.1")).thenReturn(now.minusSeconds(4000));
+        assertThat(deploying(Outcome.HEALTHY, now.minusSeconds(9000))).as("the release build failed").isFalse();
+    }
+
+    private boolean deploying(Outcome outcome, Instant createdAt) {
+        when(deploys.latest(repository)).thenReturn(new Deploy(1, 1, outcome, true, createdAt));
+        return recovery.deploying(workspace);
+    }
+
+    @Test
     void retriesOnceBeforeDoingAnythingElse() {
         when(deploys.retry(any(), any())).thenReturn(true);
         run(1, 1, Outcome.FAILED);

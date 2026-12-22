@@ -143,7 +143,7 @@ class CloudFoundryTest {
 
     private CloudProperties properties(String username, String password, boolean skipSsl) {
         return new CloudProperties(true, false, false, state, state, "", "", List.of(), List.of(), "advisor-cloud",
-                API, state.resolve("missing.json"), username, password, skipSsl, false, List.of());
+                API, state.resolve("missing.json"), username, password, skipSsl, false, java.time.Duration.ZERO, List.of());
     }
 
     private Workspace workspace() {

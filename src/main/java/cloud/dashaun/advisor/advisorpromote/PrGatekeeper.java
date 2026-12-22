@@ -7,6 +7,7 @@ import java.util.regex.Pattern;
 import cloud.dashaun.advisor.advisorpromote.PrEvaluationState.FinalDecision;
 import cloud.dashaun.advisor.advisorpromote.PrEvaluationState.Testing;
 import cloud.dashaun.advisor.advisorverify.VerificationRecord;
+import cloud.dashaun.advisor.repository.Attempt;
 import cloud.dashaun.advisor.repository.CloudProperties;
 import cloud.dashaun.advisor.repository.FailedDeploy;
 import cloud.dashaun.advisor.repository.Fleet.Workspace;
@@ -109,6 +110,13 @@ class PrGatekeeper {
                 && (last.decision() != FinalDecision.MERGE || !cloud.merge())) {
             return false;
         }
+        // When a model could not be reached, the review starts over later.
+        String attempt = "gate-" + pr.number();
+        String subject = fingerprint + " " + base;
+        if (Attempt.recent(workspace, attempt, subject, cloud.retryAfter())) {
+            return false;
+        }
+        Attempt.save(workspace, attempt, subject);
         var testing = new Testing(base, tested.verdict(),
                 pushedByAdvisorCloud(TrackedChange.file(workspace), repo, pr));
         var result = graph.evaluate(repo, pr.number(), testing, last == null ? null : last.issue());

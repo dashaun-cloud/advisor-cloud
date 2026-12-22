@@ -15,6 +15,8 @@ import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import static cloud.dashaun.advisor.repository.Repository.Forge.GITHUB;
@@ -29,6 +31,7 @@ public class Fleet {
     private final ForgeApi forge;
     // Closing any channel of a lock file drops this process's lock on it, so jobs in this service check here first.
     private final Set<Path> active = ConcurrentHashMap.newKeySet();
+    private volatile boolean stopping;
 
     Fleet(CloudProperties properties, ForgeApi forge) {
         this.properties = properties;
@@ -36,6 +39,12 @@ public class Fleet {
     }
 
     public record Workspace(Repository repository, Path checkout, Path state) {
+    }
+
+    /** Jobs finish the repository they are working on. The next start begins a new pass. */
+    @EventListener(ContextClosedEvent.class)
+    void stop() {
+        stopping = true;
     }
 
     public void forEach(String job, Consumer<Workspace> work) {
@@ -46,6 +55,7 @@ public class Fleet {
      * @param patience how long to wait, after all other repositories, for those that another job is working on
      */
     public void forEach(String job, Duration patience, Consumer<Workspace> work) {
+        long start = System.nanoTime();
         var seen = new HashSet<Repository>();
         var busy = new ArrayList<Repository>();
         for (var provider : Repository.Forge.values()) {
@@ -53,6 +63,10 @@ public class Fleet {
             for (String namespace : namespaces) {
                 try {
                     for (Repository repository : forge.repositories(provider, namespace)) {
+                        if (stopping) {
+                            log.info("{} stops before {}", job, repository.slug());
+                            return;
+                        }
                         if (seen.add(repository) && !visit(job, repository, work)) {
                             busy.add(repository);
                         }
@@ -67,12 +81,14 @@ public class Fleet {
             waitFor(job, busy, patience, work);
         }
         busy.forEach(repository -> log.info("{} skipped busy repository {}", job, repository.slug()));
+        log.info("{} finished a pass over {} repositories in {} s", job, seen.size(),
+                Duration.ofNanos(System.nanoTime() - start).toSeconds());
     }
 
     private void waitFor(String job, List<Repository> busy, Duration patience, Consumer<Workspace> work) {
         busy.forEach(repository -> log.info("{} waiting for busy repository {}", job, repository.slug()));
         long start = System.nanoTime();
-        while (!busy.isEmpty() && System.nanoTime() - start < patience.toNanos()) {
+        while (!stopping && !busy.isEmpty() && System.nanoTime() - start < patience.toNanos()) {
             try {
                 Thread.sleep(POLL);
             }
@@ -99,7 +115,7 @@ public class Fleet {
                 if (lock == null) {
                     return false;
                 }
-                log.info("{} checking {}", job, repository.slug());
+                log.debug("{} checking {}", job, repository.slug());
                 work.accept(new Workspace(repository, properties.data().resolve("checkouts").resolve(relative), state));
             }
         }

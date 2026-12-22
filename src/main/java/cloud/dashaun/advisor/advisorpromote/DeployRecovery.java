@@ -1,7 +1,10 @@
 package cloud.dashaun.advisor.advisorpromote;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 
+import cloud.dashaun.advisor.repository.Attempt;
 import cloud.dashaun.advisor.repository.CloudProperties;
 import cloud.dashaun.advisor.repository.DeployApi;
 import cloud.dashaun.advisor.repository.DeployApi.Deploy;
@@ -33,6 +36,7 @@ import org.springframework.stereotype.Component;
 class DeployRecovery {
 
     private static final Logger log = LoggerFactory.getLogger(DeployRecovery.class);
+    private static final Duration DEPLOY_START = Duration.ofHours(1);
     private final DeployApi deploys;
     private final PullRequestApi pullRequests;
     private final ForgeApi forge;
@@ -48,6 +52,31 @@ class DeployRecovery {
         this.git = git;
         this.properties = properties;
         this.cloud = cloud;
+    }
+
+    /**
+     * Whether the newest release is still on its way to production. Nothing else merges until then, because a failed
+     * deploy is only restored automatically while the release is the newest commit.
+     */
+    boolean deploying(Workspace workspace) {
+        var repo = workspace.repository();
+        if (repo.forge() != Repository.Forge.GITHUB) {
+            return false;
+        }
+        Deploy deploy = deploys.latest(repo);
+        if (deploy == null) {
+            return false;
+        }
+        if (deploy.outcome() == Outcome.RUNNING) {
+            return true;
+        }
+        String tag = forge.latestRelease(repo);
+        if (tag == null) {
+            return false;
+        }
+        // A failed release build never starts a deploy, so the wait ends.
+        Instant published = deploys.publishedAt(repo, tag);
+        return deploy.createdAt().isBefore(published) && published.plus(DEPLOY_START).isAfter(Instant.now());
     }
 
     void check(Workspace workspace) {
@@ -70,11 +99,17 @@ class DeployRecovery {
             return;
         }
 
+        // GitHub can still report the first attempt right after a retry was requested.
+        String run = String.valueOf(deploy.id());
+        if (deploy.attempt() == 1 && Attempt.recent(workspace, "deploy-retry", run, cloud.retryAfter())) {
+            return;
+        }
         String tag = forge.latestRelease(repo);
         if (deploy.attempt() == 1 && (known == null || known.run() != deploy.id())) {
             boolean retried = deploys.retry(repo, deploy);
             log.info("Deploy of {} {} failed. Retry {}", repo.slug(), tag, retried ? "requested" : "declined");
             if (retried) {
+                Attempt.save(workspace, "deploy-retry", run);
                 // Keep the issue of a failure that never recovered, so a second one does not restore again.
                 if (known == null || !known.active()) {
                     new FailedDeploy(deploy.id(), tag, null, true).save(workspace);

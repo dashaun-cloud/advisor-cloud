@@ -35,6 +35,15 @@ class FleetTest {
     }
 
     @Test
+    void finishesTheCurrentRepositoryAndStopsThePass() {
+        fleet.forEach("promote", Duration.ofSeconds(40), workspace -> {
+            fleet.stop();
+            visited.add(workspace.repository().slug());
+        });
+        assertThat(visited).containsExactly("org/busy");
+    }
+
+    @Test
     void waitsForABusyRepositoryAfterTheOthers() throws Exception {
         try (var holder = new Holder()) {
             fleet.forEach("promote", Duration.ofSeconds(40), workspace -> {

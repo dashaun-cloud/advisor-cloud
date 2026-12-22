@@ -3,6 +3,7 @@ package cloud.dashaun.advisor.advisorverify;
 import java.util.ArrayList;
 import java.util.List;
 
+import cloud.dashaun.advisor.repository.Attempt;
 import cloud.dashaun.advisor.repository.CloudProperties;
 import cloud.dashaun.advisor.repository.Fleet;
 import cloud.dashaun.advisor.repository.Fleet.Workspace;
@@ -100,7 +101,9 @@ class AdvisorVerify implements Job {
         }
         var last = VerificationRecord.read(workspace, proposal.number());
         boolean sameCommits = last != null && last.matches(proposal.number(), proposal.head(), base);
-        if (sameCommits && last.settled()) {
+        String attempt = "verify-" + proposal.number();
+        String subject = proposal.head() + " " + base;
+        if (sameCommits && last.settled() || Attempt.recent(workspace, attempt, subject, properties.retryAfter())) {
             return;
         }
 
@@ -109,6 +112,7 @@ class AdvisorVerify implements Job {
         Verdict result = git.ancestor(workspace, base, proposal.head()) || git.mergeForTest(workspace, base)
                 ? verification.run(workspace, proposal.head(), false)
                 : new Verdict(List.of(new Verdict.Stage("Merge candidate", "failed", "The target branch has conflicts")));
+        Attempt.save(workspace, attempt, subject);
         int attempts = sameCommits && last.attempts() != null ? last.attempts() + 1 : 1;
         String report = "### Advisor Verify\n\nHead `" + proposal.head() + "` tested against target `"
                 + base + "`.\n\n" + result.markdown();
