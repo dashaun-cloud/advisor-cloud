@@ -41,11 +41,24 @@ class PullRequestApiTest {
     }
 
     @Test
+    void readsTheResultsOfTheDefaultSetupForTheCurrentHead() {
+        respond("/code-scanning/analyses?per_page=1&ref=refs/pull/7/merge", 200, "[]");
+        respond("ref=refs%2Fheads%2Fmain", 200, "[]");
+        respond("alerts?state=open&ref=refs/pull/7/head", 200,
+                "[{\"number\":2,\"rule\":{\"id\":\"new\",\"security_severity_level\":\"high\"}}]");
+        respond("/code-scanning/analyses?per_page=100&ref=refs/pull/7/head", 200, "[{\"commit_sha\":\"older\"}]");
+        assertThat(api.staticAnalysis(repository, pr).status()).isEqualTo(ScanStatus.UNAVAILABLE);
+
+        respond("/code-scanning/analyses?per_page=100&ref=refs/pull/7/head", 200, "[{\"commit_sha\":\"older\"},{\"commit_sha\":\"head\"}]");
+        assertThat(api.staticAnalysis(repository, pr).status()).isEqualTo(ScanStatus.FLAGGED);
+    }
+
+    @Test
     void comparesWithEveryPageOfAlertsOnTheTargetBranch() {
         String known = java.util.stream.IntStream.rangeClosed(1, 100).mapToObj(number -> "{\"number\":" + number + "}")
                 .collect(java.util.stream.Collectors.joining(",", "[", "]"));
         String last = "[{\"number\":101,\"rule\":{\"id\":\"sql\",\"security_severity_level\":\"high\"}}]";
-        respond("/code-scanning/analyses", 200, "[{}]");
+        respond("/code-scanning/analyses?per_page=1&ref=refs/pull/7/merge", 200, "[{}]");
         respond("ref=refs/pull/7/merge&per_page=100&page=1", 200, last);
         respond("heads%2Fmain&per_page=100&page=1", 200, known);
         respond("heads%2Fmain&per_page=100&page=2", 200, last);
@@ -110,7 +123,7 @@ class PullRequestApiTest {
     @Test
     void countsOnlyTheAlertsThatThePullRequestAdds() {
         String existing = "{\"number\":1,\"rule\":{\"id\":\"old\",\"security_severity_level\":\"high\"}}";
-        respond("/code-scanning/analyses", 200, "[{}]");
+        respond("/code-scanning/analyses?per_page=1&ref=refs/pull/7/merge", 200, "[{}]");
         respond("ref=refs%2Fheads%2Fmain", 200, "[" + existing + "]");
         respond("alerts?state=open&ref=refs/pull/7/merge", 200, "[" + existing + "]");
         assertThat(api.staticAnalysis(repository, pr).status()).isEqualTo(ScanStatus.CLEAN);

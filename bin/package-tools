@@ -38,6 +38,7 @@ printf '%s  %s\n' "$cf_sha" /tmp/cf.tar.gz | sha256sum -c -
 tar -xzf /tmp/cf.tar.gz -C /tmp
 cp "/tmp/cf8" bin/cf
 
+# MIT license. The checksums are those of the release's checksum file and of GitHub's asset digests.
 gitleaks=8.30.1
 curl --fail --silent --show-error --location \
   "https://github.com/gitleaks/gitleaks/releases/download/v$gitleaks/gitleaks_${gitleaks}_linux_${gitleaks_arch}.tar.gz" \

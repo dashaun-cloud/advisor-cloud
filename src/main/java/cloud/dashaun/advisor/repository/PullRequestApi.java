@@ -280,9 +280,8 @@ public class PullRequestApi {
 
     /** Open alerts of the pull request that its target branch does not have. */
     public Scan staticAnalysis(Repository repo, PullRequest pr) {
-        String ref = "ref=refs/pull/" + pr.number() + "/merge";
-        JsonNode analyses = optional(repo, "/code-scanning/analyses?per_page=1&" + ref);
-        if (analyses == null || analyses.isEmpty()) {
+        String ref = analyzedRef(repo, pr);
+        if (ref == null) {
             return new Scan(ScanStatus.UNAVAILABLE, "No code scanning analysis covers this pull request");
         }
         String alerts = project(repo) + "/code-scanning/alerts?state=open&";
@@ -303,6 +302,21 @@ public class PullRequestApi {
         }
         return new Scan(flagged ? ScanStatus.FLAGGED : ScanStatus.CLEAN,
                 detail.isEmpty() ? "The change adds no code scanning alerts" : String.join("\n", detail));
+    }
+
+    /** The default setup of CodeQL analyzes the head of a pull request, and a workflow analyzes the merge commit. */
+    private String analyzedRef(Repository repo, PullRequest pr) {
+        String pull = "ref=refs/pull/" + pr.number();
+        JsonNode head = optional(repo, "/code-scanning/analyses?per_page=100&" + pull + "/head");
+        if (head != null) {
+            for (JsonNode analysis : head) {
+                if (pr.head().equals(analysis.path("commit_sha").asString(""))) {
+                    return pull + "/head";
+                }
+            }
+        }
+        JsonNode merge = optional(repo, "/code-scanning/analyses?per_page=1&" + pull + "/merge");
+        return merge == null || merge.isEmpty() ? null : pull + "/merge";
     }
 
     private JsonNode read(Repository repo, String path, String operation) {
