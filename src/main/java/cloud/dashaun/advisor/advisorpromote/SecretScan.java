@@ -62,15 +62,17 @@ class SecretScan {
             }
             var findings = new ArrayList<String>();
             for (var finding : json.readTree(Files.readString(report))) {
+                // A credential counts even when its line cannot be mapped to a file.
+                int line = finding.path("StartLine").asInt(0) - 1;
                 findings.add(finding.path("RuleID").asString() + " in "
-                        + added.get(finding.path("StartLine").asInt() - 1).path());
+                        + (line >= 0 && line < added.size() ? added.get(line).path() : "an unknown file"));
             }
             return new Scan(ScanStatus.FLAGGED, findings.stream().distinct().collect(Collectors.joining("\n")));
         }
         catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        catch (IllegalStateException e) {
+        catch (RuntimeException e) {
             log.warn("Secret scan failed: {}", e.getMessage());
             return unavailable("The secret scanner could not run");
         }

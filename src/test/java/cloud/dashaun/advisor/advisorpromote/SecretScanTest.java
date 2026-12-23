@@ -11,9 +11,9 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 class SecretScanTest {
 
@@ -45,6 +45,21 @@ class SecretScanTest {
     }
 
     @Test
+    void flagsAFindingWhoseLineIsNotInTheDiff() {
+        for (int line : new int[] { 0, 4 }) {
+            gitleaks(3, "[{\"RuleID\":\"github-pat\",\"StartLine\":" + line + "}]",
+                    List.of("first", "second", "++ third"));
+            assertThat(scan.scan(DIFF)).isEqualTo(new Scan(ScanStatus.FLAGGED, "github-pat in an unknown file"));
+        }
+    }
+
+    @Test
+    void neverReportsAnUnreadableReportAsClean() {
+        gitleaks(3, "not json", List.of("first", "second", "++ third"));
+        assertThat(scan.scan(DIFF).status()).isEqualTo(ScanStatus.UNAVAILABLE);
+    }
+
+    @Test
     void isCleanWithoutFindings() {
         gitleaks(0, "[]", List.of("first", "second", "++ third"));
         assertThat(scan.scan(DIFF).status()).isEqualTo(ScanStatus.CLEAN);
@@ -61,14 +76,14 @@ class SecretScanTest {
     }
 
     private void gitleaks(int exitCode, String report, List<String> lines) {
-        when(commands.run(any(), any(), any(), any())).thenAnswer(call -> {
+        doAnswer(call -> {
             source = call.getArgument(0);
             assertThat(source.resolve("added-lines.txt")).content().isEqualTo(String.join("\n", lines) + "\n");
             List<String> args = call.getArgument(3);
             assertThat(args).contains("--redact", "--ignore-gitleaks-allow");
             Files.writeString(Path.of(args.get(args.indexOf("--report-path") + 1)), report);
             return new Commands.Result(exitCode, "");
-        });
+        }).when(commands).run(any(), any(), any(), any());
     }
 
 }
