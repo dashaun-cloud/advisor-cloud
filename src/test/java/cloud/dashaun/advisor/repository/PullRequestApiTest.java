@@ -41,6 +41,31 @@ class PullRequestApiTest {
     }
 
     @Test
+    void readsTheResultsOfTheDefaultSetupForTheCurrentHead() {
+        respond("/code-scanning/analyses?per_page=1&ref=refs/pull/7/merge", 200, "[]");
+        respond("ref=refs%2Fheads%2Fmain", 200, "[]");
+        respond("alerts?state=open&ref=refs/pull/7/head", 200,
+                "[{\"number\":2,\"rule\":{\"id\":\"new\",\"security_severity_level\":\"high\"}}]");
+        respond("/code-scanning/analyses?per_page=100&ref=refs/pull/7/head", 200, "[{\"commit_sha\":\"older\"}]");
+        assertThat(api.staticAnalysis(repository, pr).status()).isEqualTo(ScanStatus.UNAVAILABLE);
+
+        respond("/code-scanning/analyses?per_page=100&ref=refs/pull/7/head", 200, "[{\"commit_sha\":\"older\"},{\"commit_sha\":\"head\"}]");
+        assertThat(api.staticAnalysis(repository, pr).status()).isEqualTo(ScanStatus.FLAGGED);
+    }
+
+    @Test
+    void comparesWithEveryPageOfAlertsOnTheTargetBranch() {
+        String known = java.util.stream.IntStream.rangeClosed(1, 100).mapToObj(number -> "{\"number\":" + number + "}")
+                .collect(java.util.stream.Collectors.joining(",", "[", "]"));
+        String last = "[{\"number\":101,\"rule\":{\"id\":\"sql\",\"security_severity_level\":\"high\"}}]";
+        respond("/code-scanning/analyses?per_page=1&ref=refs/pull/7/merge", 200, "[{}]");
+        respond("ref=refs/pull/7/merge&per_page=100&page=1", 200, last);
+        respond("heads%2Fmain&per_page=100&page=1", 200, known);
+        respond("heads%2Fmain&per_page=100&page=2", 200, last);
+        assertThat(api.staticAnalysis(repository, pr).status()).isEqualTo(ScanStatus.CLEAN);
+    }
+
+    @Test
     void treatsEveryCheckAsRequiredWhenTheBranchRequiresNone() {
         assertThat(api.checks(repository, pr)).containsExactly(new Check("build", CheckState.SUCCESS, true),
                 new Check("lint", CheckState.SKIPPED, true), new Check("slow", CheckState.PENDING, true));
@@ -93,8 +118,21 @@ class PullRequestApiTest {
     @Test
     void reportsDisabledScansAsUnavailable() {
         assertThat(api.dependencies(repository, pr).status()).isEqualTo(ScanStatus.UNAVAILABLE);
-        assertThat(api.secrets(repository).status()).isEqualTo(ScanStatus.UNAVAILABLE);
-        assertThat(api.staticAnalysis(repository, 7).status()).isEqualTo(ScanStatus.UNAVAILABLE);
+        assertThat(api.staticAnalysis(repository, pr).status()).isEqualTo(ScanStatus.UNAVAILABLE);
+    }
+    @Test
+    void countsOnlyTheAlertsThatThePullRequestAdds() {
+        String existing = "{\"number\":1,\"rule\":{\"id\":\"old\",\"security_severity_level\":\"high\"}}";
+        respond("/code-scanning/analyses?per_page=1&ref=refs/pull/7/merge", 200, "[{}]");
+        respond("ref=refs%2Fheads%2Fmain", 200, "[" + existing + "]");
+        respond("alerts?state=open&ref=refs/pull/7/merge", 200, "[" + existing + "]");
+        assertThat(api.staticAnalysis(repository, pr).status()).isEqualTo(ScanStatus.CLEAN);
+
+        respond("alerts?state=open&ref=refs/pull/7/merge", 200, "[" + existing
+                + ",{\"number\":2,\"rule\":{\"id\":\"new\",\"security_severity_level\":\"high\"}}]");
+        assertThat(api.staticAnalysis(repository, pr))
+                .satisfies(scan -> assertThat(scan.status()).isEqualTo(ScanStatus.FLAGGED))
+                .satisfies(scan -> assertThat(scan.detail()).contains("high new").doesNotContain("old"));
     }
 
     private void respond(String path, int code, String body) {

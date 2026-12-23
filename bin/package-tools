@@ -3,15 +3,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 arch=${ADVISOR_ARCH:-arm64}
 case "$arch" in
-  arm64) cf_arch=arm64 cf_sha=454c29a44a51c8edc9696678403e2e40808357a397033af5a018e6ca8ee32117 ;;
-  amd64) cf_arch=x86-64 cf_sha=98268ab3134bb3a1c97ffce797b4e6d35590a82e006cd098ad7a29f0a5cae7d8 ;;
+  arm64) cf_arch=arm64 cf_sha=454c29a44a51c8edc9696678403e2e40808357a397033af5a018e6ca8ee32117
+    gitleaks_arch=arm64 gitleaks_sha=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;;
+  amd64) cf_arch=x86-64 cf_sha=98268ab3134bb3a1c97ffce797b4e6d35590a82e006cd098ad7a29f0a5cae7d8
+    gitleaks_arch=x64 gitleaks_sha=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
   *) echo "ADVISOR_ARCH must be arm64 or amd64" >&2; exit 2 ;;
 esac
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 chmod 777 "$scratch"
 
-docker run --rm -i --platform "linux/$arch" -e cf_arch="$cf_arch" -e cf_sha="$cf_sha" -v "$scratch:/out" ubuntu:26.04 bash -se <<'LINUX'
+docker run --rm -i --platform "linux/$arch" -e cf_arch="$cf_arch" -e cf_sha="$cf_sha" \
+  -e gitleaks_arch="$gitleaks_arch" -e gitleaks_sha="$gitleaks_sha" -v "$scratch:/out" ubuntu:26.04 bash -se <<'LINUX'
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq update
 apt-get -qq install -y --no-install-recommends ca-certificates curl git
@@ -34,6 +37,14 @@ curl --fail --silent --show-error --location \
 printf '%s  %s\n' "$cf_sha" /tmp/cf.tar.gz | sha256sum -c -
 tar -xzf /tmp/cf.tar.gz -C /tmp
 cp "/tmp/cf8" bin/cf
+
+# MIT license. The checksums are those of the release's checksum file and of GitHub's asset digests.
+gitleaks=8.30.1
+curl --fail --silent --show-error --location \
+  "https://github.com/gitleaks/gitleaks/releases/download/v$gitleaks/gitleaks_${gitleaks}_linux_${gitleaks_arch}.tar.gz" \
+  -o /tmp/gitleaks.tar.gz
+printf '%s  %s\n' "$gitleaks_sha" /tmp/gitleaks.tar.gz | sha256sum -c -
+tar -xzf /tmp/gitleaks.tar.gz -C bin gitleaks
 
 cp /usr/bin/git /usr/bin/curl libexec/
 cp -L /usr/lib/git-core/git-remote-http /usr/lib/git-core/git-remote-https git-core/
@@ -59,6 +70,7 @@ chmod +x bin/{git,curl}
 bin/git --version
 bin/curl --version
 bin/cf version
+bin/gitleaks version
 tar -cf /out/tools.tar .
 chmod a+r /out/tools.tar
 LINUX

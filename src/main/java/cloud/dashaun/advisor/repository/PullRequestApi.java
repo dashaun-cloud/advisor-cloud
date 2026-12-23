@@ -278,25 +278,22 @@ public class PullRequestApi {
         return result;
     }
 
-    public Scan secrets(Repository repo) {
-        JsonNode alerts = optional(repo, "/secret-scanning/alerts?state=open&per_page=100");
-        if (alerts == null) {
-            return new Scan(ScanStatus.UNAVAILABLE, "Secret scanning is not enabled for this repository");
-        }
-        return alerts.isEmpty() ? new Scan(ScanStatus.CLEAN, "No open secret scanning alerts")
-                : new Scan(ScanStatus.FLAGGED, alerts.size() + " open secret scanning alert(s) in the repository");
-    }
-
-    public Scan staticAnalysis(Repository repo, int number) {
-        String ref = "ref=refs/pull/" + number + "/merge";
-        JsonNode analyses = optional(repo, "/code-scanning/analyses?per_page=1&" + ref);
-        if (analyses == null || analyses.isEmpty()) {
+    /** Open alerts of the pull request that its target branch does not have. */
+    public Scan staticAnalysis(Repository repo, PullRequest pr) {
+        String ref = analyzedRef(repo, pr);
+        if (ref == null) {
             return new Scan(ScanStatus.UNAVAILABLE, "No code scanning analysis covers this pull request");
         }
-        JsonNode alerts = read(repo, "/code-scanning/alerts?state=open&per_page=100&" + ref, "List code scanning alerts");
+        String alerts = project(repo) + "/code-scanning/alerts?state=open&";
+        var existing = new HashSet<Integer>();
+        forge.list(GITHUB, alerts + "ref=" + encode("refs/heads/" + pr.base()))
+                .forEach(alert -> existing.add(alert.path("number").asInt()));
         var detail = new ArrayList<String>();
         boolean flagged = false;
-        for (JsonNode alert : alerts) {
+        for (JsonNode alert : forge.list(GITHUB, alerts + ref)) {
+            if (existing.contains(alert.path("number").asInt())) {
+                continue;
+            }
             JsonNode rule = alert.path("rule");
             String severity = rule.path("security_severity_level").asString(rule.path("severity").asString("unknown"));
             flagged |= Set.of("critical", "high", "error").contains(severity);
@@ -304,7 +301,22 @@ public class PullRequestApi {
                     + alert.path("most_recent_instance").path("location").path("path").asString(""));
         }
         return new Scan(flagged ? ScanStatus.FLAGGED : ScanStatus.CLEAN,
-                detail.isEmpty() ? "No open code scanning alerts" : String.join("\n", detail));
+                detail.isEmpty() ? "The change adds no code scanning alerts" : String.join("\n", detail));
+    }
+
+    /** The default setup of CodeQL analyzes the head of a pull request, and a workflow analyzes the merge commit. */
+    private String analyzedRef(Repository repo, PullRequest pr) {
+        String pull = "ref=refs/pull/" + pr.number();
+        JsonNode head = optional(repo, "/code-scanning/analyses?per_page=100&" + pull + "/head");
+        if (head != null) {
+            for (JsonNode analysis : head) {
+                if (pr.head().equals(analysis.path("commit_sha").asString(""))) {
+                    return pull + "/head";
+                }
+            }
+        }
+        JsonNode merge = optional(repo, "/code-scanning/analyses?per_page=1&" + pull + "/merge");
+        return merge == null || merge.isEmpty() ? null : pull + "/merge";
     }
 
     private JsonNode read(Repository repo, String path, String operation) {
