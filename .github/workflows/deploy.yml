@@ -19,7 +19,7 @@ permissions: {}
 jobs:
   deploy:
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v')) }}
-    uses: dashaun-cloud/.github/.github/workflows/compose-deploy-verified.yml@v1.4
+    uses: dashaun-cloud/.github/.github/workflows/compose-deploy-verified.yml@v1.10
     permissions:
       contents: read
       attestations: read
