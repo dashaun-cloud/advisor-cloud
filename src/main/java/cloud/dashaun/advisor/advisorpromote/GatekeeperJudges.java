@@ -1,5 +1,10 @@
 package cloud.dashaun.advisor.advisorpromote;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -37,8 +42,8 @@ class GatekeeperJudges {
             reading it, so approve only what the evidence supports.
 
             Evaluate five dimensions:
-            1. Intent and completeness against the acceptance criteria of the linked issue. No leftover TODOs, debug
-               logs, or unrelated refactors.
+            1. Intent and completeness against the linked issue, or the pull request title and description when no
+               linked issue is provided. No leftover TODOs, debug logs, or unrelated refactors.
             2. Correctness, edge cases, concurrency, resource cleanup, Spring Modulith boundaries, and consistency
                across files.
             3. Security and abuse resistance: authorization checks, injection, path traversal, SSRF, unsafe
@@ -68,8 +73,10 @@ class GatekeeperJudges {
     enum Profile {
 
         STANDARD("""
-                Set a gate to true only when the evidence shows it. Evidence marked UNAVAILABLE, and a missing linked
-                issue, go into missing_evidence. A CLEAN dependency comparison is sufficient SBOM and CVE evidence.
+                Set a gate to true only when the evidence shows it. Evidence marked UNAVAILABLE goes into
+                missing_evidence. A missing linked issue is not missing evidence when the pull request title and
+                description clearly state the intent and scope; judge acceptance_criteria_met against them. A CLEAN
+                dependency comparison is sufficient SBOM and CVE evidence.
                 """),
 
         /** An upgrade that Advisor Cloud pushed and that only touches build files and the Java version. */
@@ -168,6 +175,24 @@ class GatekeeperJudges {
         return replies.isEmpty() ? "" : ANSWERED + replies;
     }
 
+    /** Changes whenever gatekeeper configuration or prompt instructions change, so cached evaluations run again. */
+    static String policyFingerprint(GatekeeperProperties properties) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            for (String part : List.of(properties.toString(), TRIAGE, JUDGE, DECIDE, PIPELINE, ANSWERED)) {
+                digest.update(part.getBytes(StandardCharsets.UTF_8));
+                digest.update((byte) 0);
+            }
+            for (Profile profile : Profile.values()) {
+                digest.update((profile.name() + "\0" + profile.instructions + "\0").getBytes(StandardCharsets.UTF_8));
+            }
+            return HexFormat.of().formatHex(digest.digest(), 0, 8);
+        }
+        catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is not available", e);
+        }
+    }
+
     /** The triage model is small, so it gets the shape of the change and not the diff. */
     static String triagePrompt(PrEvaluationState state) {
         return summary(state, UUID.randomUUID().toString());
@@ -180,7 +205,8 @@ class GatekeeperJudges {
                 .map(check -> check.name() + ": " + check.state() + (check.required() ? " (required)" : ""))
                 .collect(Collectors.joining("\n"));
         return summary(state, marker)
-                + block("LINKED ISSUE", marker, evidence.linkedIssue() == null ? "UNAVAILABLE: no linked issue"
+                + block("LINKED ISSUE", marker, evidence.linkedIssue() == null
+                        ? "None (judge intent and acceptance criteria against the pull request title and description)"
                         : evidence.linkedIssue())
                 + block("REPOSITORY STANDARDS", marker, evidence.repoStandards())
                 + block("CI CHECKS", marker, checks)

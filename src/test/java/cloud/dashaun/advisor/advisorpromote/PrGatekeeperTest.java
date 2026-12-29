@@ -38,6 +38,7 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
 import reactor.core.publisher.Flux;
@@ -584,6 +585,40 @@ void opensAnIssueForACredentialWithoutCallingAModel() {
                         true, List.of())));
         gatekeeper.review(workspace);
         assertThat(nodes).isEmpty();
+    }
+
+    @Test
+    void doesNotMarkAMissingLinkedIssueAsUnavailable() {
+        var pr = new PullRequest(7, "Run sweep every 5 minutes", "Changes the default sweep interval from 1h to 5m.",
+                "dev", "feature", "org/project", HEAD, "main", "base", true, false, List.of());
+        when(pullRequests.open(repository)).thenReturn(List.of(pr));
+        when(pullRequests.get(repository, 7)).thenReturn(pr);
+        gatekeeper.review(workspace);
+
+        assertThat(prompts.getLast().getSystemMessage().getText()).contains("missing linked issue is not missing evidence");
+        assertThat(prompts.getLast().getUserMessage().getText()).contains("BEGIN LINKED ISSUE")
+                .doesNotContain("UNAVAILABLE: no linked issue");
+        verify(forge).merge(repository, new ForgeApi.Proposal(7, "feature", HEAD, "main"));
+    }
+
+    @Test
+    void reEvaluatesACachedEscalationWhenGatekeeperPolicyChanges() throws Exception {
+        files(new ChangedFile("docs/software-factory/security.md", null, 10, 0));
+        when(pullRequests.issueOpen(repository, 99)).thenReturn(true);
+        var env = new StandardEnvironment();
+        env.getPropertySources().addFirst(new MapPropertySource("override", Map.of("advisor-cloud.gatekeeper.docs-paths", "")));
+        env.getPropertySources().addLast(
+                new YamlPropertySourceLoader().load("application", new ClassPathResource("application.yml")).getFirst());
+        var oldConfig = Binder.get(env).bind("advisor-cloud.gatekeeper", GatekeeperProperties.class).get();
+        var oldRules = new GatekeeperRules(oldConfig);
+        var oldGraph = new PrGatekeeperGraph(pullRequests, forge, oldRules,
+                new GatekeeperJudges(ChatClient.builder(new FakeGateway()), oldConfig, oldRules),
+                new ArtifactOrigins(oldConfig, oldRules), secrets, oldConfig, cloud, List.of());
+        new PrGatekeeper(pullRequests, forge, oldGraph, oldRules, oldConfig, cloud).review(workspace);
+        verify(pullRequests).openIssue(any(), any(), any(), any());
+        gatekeeper.review(workspace);
+        verify(forge).merge(repository, new ForgeApi.Proposal(7, "feature", HEAD, "main"));
+        verify(pullRequests).closeIssue(repository, 99);
     }
 
     private void reviewerWrote(String body) {
