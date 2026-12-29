@@ -124,6 +124,9 @@ advisor-cloud:
       - "**/db/changelog/**"
       - "**/migrations/**"
       - "**/*.sql"
+    # Patterns ignore case. Paths here skip high-risk-paths, while still going through triage, review, and scans.
+    docs-paths:
+      - docs/**
     # These always get the co-judge, whatever triage says.
     consensus-paths:
       - "**/pom.xml"

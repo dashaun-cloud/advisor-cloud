@@ -56,7 +56,10 @@ class GatekeeperRules {
     }
 
     List<String> highRiskPaths(PrEvaluationState state) {
-        return state.evidence().paths().stream().filter(path -> matches(properties.highRiskPaths(), path)).toList();
+        return state.evidence().paths().stream()
+                .filter(path -> !matches(properties.docsPaths(), path))
+                .filter(path -> matches(properties.highRiskPaths(), path))
+                .toList();
     }
 
     private static boolean onlyJavaVersion(String diff, String path) {
@@ -185,7 +188,7 @@ class GatekeeperRules {
     }
 
     private boolean matches(List<String> patterns, String path) {
-        return patterns.stream().anyMatch(pattern -> paths.match(pattern, path));
+        return patterns != null && patterns.stream().anyMatch(pattern -> paths.match(pattern, path));
     }
 
 }

@@ -68,7 +68,7 @@ Advisor Promote evaluates open GitHub pull requests that target the default bran
 | Node | Behavior |
 | --- | --- |
 | `collectContextNode` | Reads the change, checks, scans, linked issue, and the `AGENTS.md` and `CONTRIBUTING.md` of the base commit. It never runs code from the pull request. |
-| `hardStopCheckNode` | Escalates forks, high-risk paths, more than 30 files or 1500 added plus deleted lines, failed checks, an added credential, and an added dependency with an unmitigated critical or high CVE. No model is called. |
+| `hardStopCheckNode` | Escalates forks, high-risk paths (excluding `docs-paths` such as `docs/**`), more than 30 files or 1500 added plus deleted lines, failed checks, an added credential, and an added dependency with an unmitigated critical or high CVE. No model is called. |
 | `triageNode` | `inkling-2-mini-basalt` picks a standard review, a consensus review, or an escalation. Build file changes always get a consensus review, and so does everything when triage fails. Skipped for Advisor upgrades. |
 | `primaryJudgeNode` | `DeepSeek-V4.1-Flash-1214` returns a structured verdict. |
 | `coJudgeNode` | `Qwen4-35B-A3B` judges independently for consensus reviews, medium risk, and approvals below 0.85 confidence. Disagreement escalates. |

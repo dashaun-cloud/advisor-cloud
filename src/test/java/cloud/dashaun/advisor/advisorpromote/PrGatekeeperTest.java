@@ -170,6 +170,30 @@ class PrGatekeeperTest {
     }
 
     @Test
+    void skipsHighRiskPathsUnderDocs() {
+        files(new ChangedFile("docs/software-factory/security.md", null, 10, 0),
+                new ChangedFile("docs/software-factory/workflows/security-remediation.md", null, 5, 0));
+        gatekeeper.review(workspace);
+
+        assertThat(nodes).containsExactly("collectContextNode", "hardStopCheckNode", "triageNode", "primaryJudgeNode",
+                "deterministicGateNode", "mergeNode");
+        verify(forge).merge(repository, new ForgeApi.Proposal(7, "feature", HEAD, "main"));
+        verifyNoIssue();
+    }
+
+    @Test
+    void stillFlagsHighRiskPathsOutsideDocs() {
+        files(new ChangedFile("docs/security.md", null, 10, 0),
+                new ChangedFile("src/main/java/cloud/dashaun/docs/SecurityConfig.java", null, 1, 1));
+        gatekeeper.review(workspace);
+
+        assertThat(prompts).isEmpty();
+        assertThat(issue()).contains("src/main/java/cloud/dashaun/docs/SecurityConfig.java")
+                .doesNotContain("docs/security.md");
+        verifyPullRequestUntouched();
+    }
+
+    @Test
     void seesTheOldPathOfAMovedFile() {
         files(new ChangedFile("docs/old.txt", "src/main/resources/db/migration/V1__init.sql", 0, 0));
         gatekeeper.review(workspace);
