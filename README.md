@@ -68,7 +68,7 @@ Advisor Promote evaluates open GitHub pull requests that target the default bran
 | Node | Behavior |
 | --- | --- |
 | `collectContextNode` | Reads the change, checks, scans, linked issue, and the `AGENTS.md` and `CONTRIBUTING.md` of the base commit. It never runs code from the pull request. |
-| `hardStopCheckNode` | Escalates forks, high-risk paths, more than 12 files or 500 added plus deleted lines, failed checks, an added credential, and an added dependency with an unmitigated critical or high CVE. No model is called. |
+| `hardStopCheckNode` | Escalates forks, high-risk paths, more than 30 files or 1500 added plus deleted lines, failed checks, an added credential, and an added dependency with an unmitigated critical or high CVE. No model is called. |
 | `triageNode` | `inkling-2-mini:latest` picks a standard review, a consensus review, or an escalation. Build file changes always get a consensus review, and so does everything when triage fails. Skipped for Advisor upgrades. |
 | `primaryJudgeNode` | `GLM-5.3-Flash` returns a structured verdict. |
 | `coJudgeNode` | `Qwen4-35B-A3B` judges independently for consensus reviews, medium risk, and approvals below 0.85 confidence. Disagreement escalates. |
@@ -87,7 +87,7 @@ The evidence covers what the pull request changes. Advisor Promote runs [gitleak
 
 Spring Enterprise patch releases have four-part versions such as `7.1.1.1`, which models take for mistakes. `ADVISOR_NEXUS_URL`, for example `http://nexus:8081`, lets the gatekeeper look up added four-part versions and tell the judges which remote repository they come from. The lookup reads the Nexus REST API without credentials. Without the setting or an answer, the review goes on.
 
-`ADVISOR_VERIFY_PULL_REQUESTS=true` makes Advisor Verify test pull requests from other authors, never from forks. Without a test result those pull requests wait. It is off by default because verification runs their build code in the container that holds the service's credentials.
+`ADVISOR_VERIFY_PULL_REQUESTS=true` makes Advisor Verify test pull requests from other authors, never from forks. Restrict it with `ADVISOR_VERIFY_PULL_REQUEST_AUTHORS` and `ADVISOR_VERIFY_PULL_REQUEST_REPOS` (comma-separated, empty allows all). Advisor Verify reads `.advisor-cloud.properties` from the target branch and skips unisolated execution when a pull request modifies build scripts (`mvnw`, `gradlew`, `.mvn/**`, `gradle/wrapper/**`, `ci/**`, or `.advisor-cloud.properties`). Without a test result those pull requests wait. It is off by default because verification runs build code in the container that holds the service's credentials.
 
 The limits, paths, labels, and reviewer are under `advisor-cloud.gatekeeper` in `application.yml`. The token needs to read checks and code scanning alerts, to write issues, and to read and rerun Actions workflows, in addition to the permissions below. `ADVISOR_CLOUD_MERGE=false` keeps the evaluation and stops merges and deploy recovery. `ADVISOR_GATEKEEPER_ENABLED=false` turns off both.
 
@@ -167,7 +167,7 @@ java-version=25
 web=true
 ```
 
-Set `web=false` for an app without an HTTP server. It gets no route, and the smoke test checks that the process keeps running. Maven's `verify` counts as the integration stage even when the repository has no integration tests.
+Set `web=false` for an app without an HTTP server. It gets no route, and the smoke test checks that the process keeps running. Set `deploy=false` for a repository with no deployable app (such as a library or workflow repository); verification skips Cloud Foundry deployment and requires at least one check, build, or test script to pass, and Advisor Promote skips release verification when there is no build. Maven's `verify` counts as the integration stage even when the repository has no integration tests.
 
 Tests that need Docker, such as Testcontainers suites, cannot run in the service container. Let a GitHub Actions job run them and name its check:
 

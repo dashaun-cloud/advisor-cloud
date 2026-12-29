@@ -38,6 +38,9 @@ advisor-cloud:
   retry-after: ${ADVISOR_RETRY_AFTER:1h}
   # Verification runs build code next to the service's credentials. Turn this on after builds are isolated.
   verify-pull-requests: ${ADVISOR_VERIFY_PULL_REQUESTS:false}
+  # Optional allowlists (comma-separated) when verify-pull-requests is true. Empty allows all same-repo pull requests.
+  verify-pull-request-authors: ${ADVISOR_VERIFY_PULL_REQUEST_AUTHORS:}
+  verify-pull-request-repos: ${ADVISOR_VERIFY_PULL_REQUEST_REPOS:}
   run: ${ADVISOR_CLOUD_RUN:}
   gatekeeper:
     enabled: ${ADVISOR_GATEKEEPER_ENABLED:true}
@@ -48,8 +51,8 @@ advisor-cloud:
     model-timeout: 15m
     # A MERGE below this confidence also needs the co-judge.
     min-confidence: 0.85
-    max-files: 12
-    max-net-lines: 500
+    max-files: 30
+    max-net-lines: 1500
     max-diff-chars: 400000
     # Lifts the blast radius limit when the reviewer applies it to the pull request.
     override-label: gatekeeper-size-override

@@ -63,6 +63,16 @@ class GitWorkspaceTest {
         assertThat(git.head(workspace)).isEqualTo(compatible);
     }
 
+    @Test
+    void readsAFileAtAGivenCommit() throws Exception {
+        String first = commit(".advisor-cloud.properties", "tests-check=test\n");
+        String second = commit(".advisor-cloud.properties", "deploy=false\n");
+
+        assertThat(git.file(workspace, first, ".advisor-cloud.properties")).isEqualTo("tests-check=test\n");
+        assertThat(git.file(workspace, second, ".advisor-cloud.properties")).isEqualTo("deploy=false\n");
+        assertThat(git.file(workspace, first, "missing.properties")).isNull();
+    }
+
     private String commit(String file, String content) throws IOException {
         Files.writeString(temp.resolve(file), content);
         git("add", file);

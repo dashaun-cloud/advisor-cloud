@@ -110,6 +110,9 @@ class AdvisorPromote implements Job {
             return;
         }
         git.checkout(workspace, main);
+        if (verification.skipsRelease(workspace)) {
+            return;
+        }
         var verdict = verification.run(workspace, main, true);
         StateFiles.write(workspace.state().resolve("promote-verdict.json"), verdict);
         if (!verdict.passed()) {

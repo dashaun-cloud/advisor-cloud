@@ -77,6 +77,12 @@ public class GitWorkspace {
         return local(workspace, "diff", "--name-only", "--no-renames", from, to).lines().toList();
     }
 
+    /** Text of a file at a commit, or null when it does not exist. */
+    public String file(Workspace workspace, String commit, String path) {
+        var result = raw(workspace, Map.of(), "show", commit + ":" + path);
+        return result.passed() ? result.output() : null;
+    }
+
     /** The release tag before a commit, or null when there is none. */
     public String previousTag(Workspace workspace, String sha) {
         var result = raw(workspace, Map.of(), "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", sha + "^");

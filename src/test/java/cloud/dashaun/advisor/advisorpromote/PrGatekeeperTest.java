@@ -405,16 +405,27 @@ void opensAnIssueForACredentialWithoutCallingAModel() {
     verifyPullRequestUntouched();
 }
 
-@Test
-void onlyTheReviewerCanOverrideTheBlastRadius() {
-        files(new ChangedFile("src/main/java/Big.java", null, 400, 200));
+    @Test
+    void onlyTheReviewerCanOverrideTheBlastRadius() {
+        files(new ChangedFile("src/main/java/Big.java", null, 1000, 600));
         when(pullRequests.get(repository, 7)).thenReturn(pr(HEAD, "gatekeeper-size-override"));
         when(pullRequests.labeledBy(repository, 7, "gatekeeper-size-override")).thenReturn("some-agent");
         gatekeeper.review(workspace);
-        assertThat(issue()).contains("Blast radius exceeded: 1 files and 600 lines");
+        assertThat(issue()).contains("Blast radius exceeded: 1 files and 1600 lines");
 
         when(pullRequests.open(repository)).thenReturn(List.of(pr(HEAD, "gatekeeper-size-override")));
         when(pullRequests.labeledBy(repository, 7, "gatekeeper-size-override")).thenReturn("dashaun");
+        gatekeeper.review(workspace);
+        verify(forge).merge(any(), any());
+    }
+
+    @Test
+    void allowsUpToThirtyFilesAndFifteenHundredLinesWithoutOverride() {
+        var thirty = new ChangedFile[30];
+        for (int i = 0; i < 30; i++) {
+            thirty[i] = new ChangedFile("docs/page-" + i + ".md", null, 50, 0);
+        }
+        files(thirty);
         gatekeeper.review(workspace);
         verify(forge).merge(any(), any());
     }
