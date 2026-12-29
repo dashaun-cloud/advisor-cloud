@@ -122,4 +122,13 @@ class AdvisorPromoteTest {
         assertThat(AdvisorPromote.nextTag("1.2.3")).isEqualTo("1.2.4");
     }
 
+    @Test
+    void skipsReleaseVerificationForRepositoriesWithoutABuild() {
+        when(git.branch(workspace, "main")).thenReturn("candidate");
+        when(verification.skipsRelease(workspace)).thenReturn(true);
+        advisorPromote.run();
+        verify(verification, never()).run(any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+        verify(git, never()).pushTag(any(), any(), any());
+    }
+
 }

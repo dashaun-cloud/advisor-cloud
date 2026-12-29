@@ -8,8 +8,15 @@ public record Verdict(List<Stage> stages) {
     }
 
     public boolean passed() {
-        return stages.stream().noneMatch(stage -> "failed".equals(stage.outcome()))
-                && passedStage("Deploy") && passedStage("Smoke");
+        if (stages.stream().anyMatch(stage -> "failed".equals(stage.outcome()))) {
+            return false;
+        }
+        if (passedStage("Deploy") && passedStage("Smoke")) {
+            return true;
+        }
+        return stages.stream().anyMatch(stage -> "Deploy".equalsIgnoreCase(stage.name())
+                && "skipped".equals(stage.outcome()))
+                && stages.stream().anyMatch(stage -> "passed".equals(stage.outcome()));
     }
 
     private boolean passedStage(String name) {

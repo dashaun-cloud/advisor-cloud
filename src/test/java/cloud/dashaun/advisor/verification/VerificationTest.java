@@ -101,4 +101,59 @@ class VerificationTest {
         }
     }
 
+    @Test
+    void readsConfigurationFromBaseSpecInsteadOfCheckout() throws Exception {
+        Files.writeString(root.resolve(".advisor-cloud.properties"), "deploy=false\n");
+        when(github.actionsCheck(repository, "abc", "test")).thenReturn(CheckState.SUCCESS);
+
+        var verdict = verification.run(workspace, "abc", "tests-check=test\nweb=false\n", false);
+
+        assertThat(verdict.passed()).isTrue();
+        verify(github).actionsCheck(repository, "abc", "test");
+        verify(deployment).push(any(), any(), any(), eq(false), eq(List.of()));
+    }
+
+    @Test
+    void skipsDeploymentWhenDeployIsFalseAndChecksPass() throws Exception {
+        Files.delete(root.resolve("pom.xml"));
+        Files.delete(root.resolve("target/app.jar"));
+        Files.writeString(root.resolve(".advisor-cloud.properties"), "deploy=false\ntests-check=validate\n");
+        when(github.actionsCheck(repository, "abc", "validate")).thenReturn(CheckState.SUCCESS);
+
+        var verdict = verification.run(workspace, "abc", false);
+
+        assertThat(verdict.passed()).isTrue();
+        assertThat(verdict.stages()).contains(new Verdict.Stage("Tests", "passed", "GitHub Actions check validate"));
+        verify(cf, never()).open(any());
+        assertThat(verification.skipsRelease(workspace)).isTrue();
+    }
+
+    @Test
+    void skipsDeploymentForLibrariesWithABuildAndStillAllowsReleases() throws Exception {
+        Files.delete(root.resolve("target/app.jar"));
+        Files.writeString(root.resolve(".advisor-cloud.properties"), "deploy=false\n");
+
+        var verdict = verification.run(workspace, "abc", false);
+
+        assertThat(verdict.passed()).isTrue();
+        verify(tools).maven(any(), any(), eq("package"));
+        verify(tools).maven(any(), any(), eq("verify"));
+        verify(cf, never()).open(any());
+        assertThat(verification.skipsRelease(workspace)).isFalse();
+    }
+
+    @Test
+    void failsDeployFalseWithoutAnyCheckOrBuild() throws Exception {
+        Files.delete(root.resolve("pom.xml"));
+        Files.delete(root.resolve("target/app.jar"));
+        Files.writeString(root.resolve(".advisor-cloud.properties"), "deploy=false\n");
+
+        var verdict = verification.run(workspace, "abc", false);
+
+        assertThat(verdict.passed()).isFalse();
+        assertThat(verdict.stages()).anyMatch(stage -> "failed".equals(stage.outcome())
+                && stage.detail().contains("deploy=false requires"));
+        verify(cf, never()).open(any());
+    }
+
 }

@@ -1,6 +1,7 @@
 package cloud.dashaun.advisor.verification;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -44,11 +45,21 @@ public class Verification {
      * @param commit the pushed commit under test. The checkout can also contain a merge with the target branch.
      */
     public Verdict run(Workspace workspace, String commit, boolean release) {
+        return run(workspace, commit, null, release);
+    }
+
+    /**
+     * @param commit the pushed commit under test. The checkout can also contain a merge with the target branch.
+     * @param baseSpec contents of {@code .advisor-cloud.properties} from the target branch, or {@code null} to read
+     *            from the checkout. Pass an empty string when the target branch has no config file.
+     */
+    public Verdict run(Workspace workspace, String commit, String baseSpec, boolean release) {
         var stages = new ArrayList<Stage>();
         Path root = workspace.checkout();
         String running = "Prepare";
         try {
-            var spec = spec(root);
+            var spec = baseSpec == null ? spec(root) : parseSpec(baseSpec);
+            boolean deploy = !"false".equalsIgnoreCase(spec.getProperty("deploy", "true").strip());
             String check = spec.getProperty("tests-check", "").strip();
             var services = services(spec.getProperty("services", ""));
             if (!check.isEmpty()) {
@@ -79,6 +90,25 @@ public class Verification {
             if (release && hasScript(root, "unit")) {
                 running = "Unit";
                 stages.add(script(root, "unit", Map.of()));
+            }
+
+            if (!deploy) {
+                running = "Integration";
+                suites(root, "integration", maven && (check.isEmpty() || profile(root, "integration")), gradleTasks,
+                        Map.of(), stages);
+                running = "Smoke";
+                suites(root, "smoke", maven, gradleTasks, Map.of(), stages);
+                if (release) {
+                    running = "End to end";
+                    suites(root, "e2e", maven, gradleTasks, Map.of(), stages);
+                }
+                if (stages.stream().noneMatch(stage -> "passed".equals(stage.outcome()))) {
+                    running = "Checks";
+                    throw new IllegalStateException(
+                            "deploy=false requires tests-check, a build, or a repository test script");
+                }
+                stages.add(new Stage("Deploy", "skipped", "Disabled by deploy=false"));
+                return new Verdict(List.copyOf(stages));
             }
 
             running = "Deploy";
@@ -184,11 +214,32 @@ public class Verification {
         }
     }
 
+    /** Repositories with {@code deploy=false} and no build have nothing to verify or release. */
+    public boolean skipsRelease(Workspace workspace) {
+        Path root = workspace.checkout();
+        var spec = spec(root);
+        return "false".equalsIgnoreCase(spec.getProperty("deploy", "true").strip())
+                && !BuildTools.maven(root) && !BuildTools.gradle(root);
+    }
+
     private static Properties spec(Path root) {
         var settings = new Properties();
         Path path = root.resolve(".advisor-cloud.properties");
         if (Files.isRegularFile(path)) {
             try (var reader = Files.newBufferedReader(path)) {
+                settings.load(reader);
+            }
+            catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        return settings;
+    }
+
+    private static Properties parseSpec(String content) {
+        var settings = new Properties();
+        if (content != null && !content.isBlank()) {
+            try (var reader = new StringReader(content)) {
                 settings.load(reader);
             }
             catch (IOException e) {
