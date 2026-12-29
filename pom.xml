@@ -6,7 +6,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.2.1</version>
+        <version>4.2.1.1</version>
         <relativePath/>
     </parent>
     <groupId>cloud.dashaun</groupId>
@@ -21,7 +21,6 @@
         <java.version>25</java.version>
         <spring-ai.version>2.1.1.1</spring-ai.version>
         <spring-ai-agent.version>0.8.1</spring-ai-agent.version>
-        <spring-framework.version>7.1.1.1</spring-framework.version>
         <spring-modulith.version>2.2.0</spring-modulith.version>
         <xmlunit2.version>2.14.1</xmlunit2.version>
     </properties>
@@ -61,36 +60,6 @@
                 <groupId>org.jmolecules</groupId>
                 <artifactId>jmolecules-events</artifactId>
                 <version>2.0.2</version>
-            </dependency>
-            <dependency>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-http-client</artifactId>
-                <version>4.2.1.1</version>
-            </dependency>
-            <dependency>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-http-codec</artifactId>
-                <version>4.2.1.1</version>
-            </dependency>
-            <dependency>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-reactor</artifactId>
-                <version>4.2.1.1</version>
-            </dependency>
-            <dependency>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-restclient</artifactId>
-                <version>4.2.1.1</version>
-            </dependency>
-            <dependency>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-starter-webclient</artifactId>
-                <version>4.2.1.1</version>
-            </dependency>
-            <dependency>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-webclient</artifactId>
-                <version>4.2.1.1</version>
             </dependency>
             <dependency>
                 <groupId>org.springframework.ai</groupId>
