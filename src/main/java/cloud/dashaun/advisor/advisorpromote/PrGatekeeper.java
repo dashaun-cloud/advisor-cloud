@@ -52,7 +52,7 @@ class PrGatekeeper {
     }
 
     /**
-     * @param fingerprint head, base, labels, and checks when the evaluation started
+     * @param fingerprint policy, head, base, labels, and checks when the evaluation started
      * @param issue the escalation issue, null if there never was one
      */
     record Evaluated(String fingerprint, FinalDecision decision, Integer issue) {
@@ -108,7 +108,8 @@ class PrGatekeeper {
 
         Path file = workspace.state().resolve("pr-gate-" + pr.number() + ".json");
         var last = StateFiles.read(file, Evaluated.class);
-        String change = pr.head() + " " + pr.base() + " " + pr.labels() + " " + checks;
+        String change = GatekeeperJudges.policyFingerprint(properties) + " " + pr.head() + " " + pr.base() + " "
+                + pr.labels() + " " + checks;
         Integer issue = last == null ? null : last.issue();
         String fingerprint = change + answers(graph.replies(repo, issue));
         // An approval counts only for the base it was tested on, so it is given again.
