@@ -6,6 +6,8 @@ services:
     oom_score_adj: ${ADVISOR_OOM_SCORE_ADJ:-0}
     restart: unless-stopped
     init: true
+    ports:
+      - "${ADVISOR_HTTP_BIND:-0.0.0.0}:${ADVISOR_HTTP_PORT:-8080}:8080"
     logging:
       driver: json-file
       options:
