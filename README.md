@@ -139,6 +139,8 @@ docker compose logs -f advisor-cloud
 
 When the service is asked to stop, for example because a deploy replaces it, each job finishes the repository it is working on and starts nothing else. After the restart the jobs begin a new pass. Testing a repository can take many minutes, and `stop_grace_period` in `compose.yaml` ends it after two hours. Docker reads that value from the container it stops, so a change applies from the deploy after the next one. Use `docker compose stop -t 30 advisor-cloud` to stop sooner. The next run cleans up a temporary space that was left behind.
 
+The running service exposes Spring Boot Actuator HTTP endpoints on port `8080` (configurable with `ADVISOR_HTTP_BIND` and `ADVISOR_HTTP_PORT`): `/actuator/health`, `/actuator/info`, `/actuator/sbom`, and `/actuator/metrics`. One-off `run-now` containers disable the web server so they do not bind a port.
+
 Set `ADVISOR_CLOUD_ENABLED=false` to pause all jobs, `ADVISOR_CLOUD_MERGE=false` to pause merges, or `ADVISOR_CLOUD_RELEASE=false` to pause releases. The provided deployment template enables all three.
 
 ### How do I run a job by hand?

@@ -17,7 +17,8 @@ class ShutdownTest {
     @Test
     void finishesARunningJobAndStartsNoOther() throws Exception {
         var context = new SpringApplicationBuilder(AdvisorCloud.class, SlowJob.class).run(
-                "--advisor-cloud.enabled=false", "--spring.lifecycle.timeout-per-shutdown-phase=1s");
+                "--advisor-cloud.enabled=false", "--server.port=0",
+                "--spring.lifecycle.timeout-per-shutdown-phase=1s");
         var job = context.getBean(SlowJob.class);
         assertThat(job.started.await(10, TimeUnit.SECONDS)).isTrue();
         context.close();
