@@ -85,6 +85,7 @@ class PrGatekeeperTest {
     private final Repository repository = new Repository(Repository.Forge.GITHUB, "org/project", "main");
     private final PullRequestApi pullRequests = mock(PullRequestApi.class);
     private final ForgeApi forge = mock(ForgeApi.class);
+    private final SecretScan secrets = mock(SecretScan.class);
     private final CloudProperties cloud = mock(CloudProperties.class);
     private final Map<String, String> replies = new HashMap<>();
     private final List<Prompt> prompts = Collections.synchronizedList(new ArrayList<>());
@@ -104,7 +105,7 @@ class PrGatekeeperTest {
         var rules = new GatekeeperRules(properties);
         var graph = new PrGatekeeperGraph(pullRequests, forge, rules,
                 new GatekeeperJudges(ChatClient.builder(new FakeGateway()), properties, rules),
-                new ArtifactOrigins(properties, rules), properties, cloud,
+                new ArtifactOrigins(properties, rules), secrets, properties, cloud,
                 List.of(new NodeListener() {
                     @Override
                     public void onNodeStarted(NodeStartedEvent event) {
@@ -119,9 +120,9 @@ class PrGatekeeperTest {
         when(pullRequests.diff(repository, 7)).thenReturn("+ return {value};");
         when(pullRequests.issue(repository, 3)).thenReturn("#3 Return the value");
         when(pullRequests.checks(eq(repository), any())).thenReturn(List.of(new Check("build", CheckState.SUCCESS, true)));
-        when(pullRequests.staticAnalysis(repository, 7)).thenReturn(CLEAN);
+        when(pullRequests.staticAnalysis(eq(repository), any())).thenReturn(CLEAN);
         when(pullRequests.dependencies(eq(repository), any())).thenReturn(CLEAN);
-        when(pullRequests.secrets(repository)).thenReturn(CLEAN);
+        when(secrets.scan(any())).thenReturn(CLEAN);
         when(pullRequests.branchHead(any(), eq("main"))).thenReturn(BASE);
         tested(7, HEAD, BASE, "passed");
         pullRequest(HEAD);
@@ -341,9 +342,8 @@ class PrGatekeeperTest {
         when(pullRequests.files(self, 7)).thenReturn(List.of(new ChangedFile(".github/workflows/ci.yml", null, 1, 1)));
         when(pullRequests.diff(self, 7)).thenReturn("+ x");
         when(pullRequests.checks(eq(self), any())).thenReturn(List.of(new Check("build", CheckState.SUCCESS, true)));
-        when(pullRequests.staticAnalysis(self, 7)).thenReturn(CLEAN);
+        when(pullRequests.staticAnalysis(eq(self), any())).thenReturn(CLEAN);
         when(pullRequests.dependencies(eq(self), any())).thenReturn(CLEAN);
-        when(pullRequests.secrets(self)).thenReturn(CLEAN);
         gatekeeper.review(workspace);
 
         verify(forge).comment(eq(self), eq(7), isNull(), startsWith("@dashaun For information"));
@@ -387,8 +387,26 @@ class PrGatekeeperTest {
         assertThat(issue()).contains("Required check build is FAILED");
     }
 
-    @Test
-    void onlyTheReviewerCanOverrideTheBlastRadius() {
+@Test
+void waitsForAnOptionalCheckThatStillRuns() {
+    when(pullRequests.checks(eq(repository), any())).thenReturn(List.of(new Check("build", CheckState.SUCCESS, true),
+            new Check("CodeQL", CheckState.PENDING, false)));
+    gatekeeper.review(workspace);
+    assertThat(nodes).isEmpty();
+    verifyNoIssue();
+}
+
+@Test
+void opensAnIssueForACredentialWithoutCallingAModel() {
+    when(secrets.scan(any())).thenReturn(new Scan(ScanStatus.FLAGGED, "github-pat in src/Value.java"));
+    gatekeeper.review(workspace);
+    assertThat(prompts).isEmpty();
+    assertThat(issue()).contains("looks like a credential: github-pat in src/Value.java");
+    verifyPullRequestUntouched();
+}
+
+@Test
+void onlyTheReviewerCanOverrideTheBlastRadius() {
         files(new ChangedFile("src/main/java/Big.java", null, 400, 200));
         when(pullRequests.get(repository, 7)).thenReturn(pr(HEAD, "gatekeeper-size-override"));
         when(pullRequests.labeledBy(repository, 7, "gatekeeper-size-override")).thenReturn("some-agent");

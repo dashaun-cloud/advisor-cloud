@@ -51,17 +51,20 @@ class PrGatekeeperGraph {
     private final GatekeeperRules rules;
     private final GatekeeperJudges judges;
     private final ArtifactOrigins origins;
+    private final SecretScan secrets;
     private final GatekeeperProperties properties;
     private final CloudProperties cloud;
     private final GraphAgent<PrEvaluationState, PrEvaluationState> agent;
 
     PrGatekeeperGraph(PullRequestApi pullRequests, ForgeApi forge, GatekeeperRules rules, GatekeeperJudges judges,
-            ArtifactOrigins origins, GatekeeperProperties properties, CloudProperties cloud, List<NodeListener> listeners) {
+            ArtifactOrigins origins, SecretScan secrets, GatekeeperProperties properties, CloudProperties cloud,
+            List<NodeListener> listeners) {
         this.pullRequests = pullRequests;
         this.forge = forge;
         this.rules = rules;
         this.judges = judges;
         this.origins = origins;
+        this.secrets = secrets;
         this.properties = properties;
         this.cloud = cloud;
         var builder = GraphAgent.builder(graph()).name("pr-gatekeeper");
@@ -150,8 +153,8 @@ class PrGatekeeperGraph {
                 counted.stream().mapToInt(PullRequestApi.ChangedFile::deleted).sum(),
                 issue.find() ? pullRequests.issue(repo, Integer.parseInt(issue.group(1))) : null,
                 standards.isEmpty() ? "None" : standards.toString(), diff,
-                pullRequests.checks(repo, pr), pullRequests.staticAnalysis(repo, pr.number()),
-                pullRequests.dependencies(repo, pr), pullRequests.secrets(repo), override,
+                pullRequests.checks(repo, pr), pullRequests.staticAnalysis(repo, pr),
+                pullRequests.dependencies(repo, pr), secrets.scan(diff), override,
                 replies(repo, state.escalationIssue()), origins.describe(diff)));
     }
 

@@ -180,6 +180,7 @@ public class ForgeApi {
                 : Map.of("tag_name", tag, "ref", sha, "name", tag, "description", message));
     }
 
+    /** Reads every page of a list. */
     List<JsonNode> list(Repository.Forge forge, String path) {
         var result = new ArrayList<JsonNode>();
         String separator = path.contains("?") ? "&" : "?";

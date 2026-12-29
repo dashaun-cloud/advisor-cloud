@@ -68,7 +68,7 @@ Advisor Promote evaluates open GitHub pull requests that target the default bran
 | Node | Behavior |
 | --- | --- |
 | `collectContextNode` | Reads the change, checks, scans, linked issue, and the `AGENTS.md` and `CONTRIBUTING.md` of the base commit. It never runs code from the pull request. |
-| `hardStopCheckNode` | Escalates forks, high-risk paths, more than 12 files or 500 added plus deleted lines, failed checks, an open secret alert, and an added dependency with an unmitigated critical or high CVE. No model is called. |
+| `hardStopCheckNode` | Escalates forks, high-risk paths, more than 12 files or 500 added plus deleted lines, failed checks, an added credential, and an added dependency with an unmitigated critical or high CVE. No model is called. |
 | `triageNode` | `inkling-2-mini:latest` picks a standard review, a consensus review, or an escalation. Build file changes always get a consensus review, and so does everything when triage fails. Skipped for Advisor upgrades. |
 | `primaryJudgeNode` | `GLM-5.3-Flash` returns a structured verdict. |
 | `coJudgeNode` | `Qwen4-35B-A3B` judges independently for consensus reviews, medium risk, and approvals below 0.85 confidence. Disagreement escalates. |
@@ -81,13 +81,15 @@ A pull request is evaluated again when its head, labels, or checks change, or wh
 
 Changes to this repository and to `dashaun-cloud/.github` have no reviewer gate. Advisor Promote mentions the reviewer once on the pull request for information, and high-risk paths there get two judges instead of an escalation.
 
-A judge can only approve what it has evidence for. For anything other than an Advisor upgrade, the repository needs the dependency graph, secret scanning, and code scanning, and the pull request needs a linked issue (`Fixes #12`). Missing evidence leads to an escalation.
+A judge can only approve what it has evidence for. For anything other than an Advisor upgrade, the repository needs the dependency graph and code scanning, and the pull request needs a linked issue (`Fixes #12`). Missing evidence leads to an escalation.
+
+The evidence covers what the pull request changes. Advisor Promote runs [gitleaks](https://github.com/gitleaks/gitleaks) on the added lines, also in private repositories, and counts only the code scanning alerts that the target branch does not have. It waits until every check has finished, so a code scan that still runs is not missed. GitHub offers the dependency comparison and code scanning for free only in public repositories.
 
 Spring Enterprise patch releases have four-part versions such as `7.1.1.1`, which models take for mistakes. `ADVISOR_NEXUS_URL`, for example `http://nexus:8081`, lets the gatekeeper look up added four-part versions and tell the judges which remote repository they come from. The lookup reads the Nexus REST API without credentials. Without the setting or an answer, the review goes on.
 
 `ADVISOR_VERIFY_PULL_REQUESTS=true` makes Advisor Verify test pull requests from other authors, never from forks. Without a test result those pull requests wait. It is off by default because verification runs their build code in the container that holds the service's credentials.
 
-The limits, paths, labels, and reviewer are under `advisor-cloud.gatekeeper` in `application.yml`. The token needs to read checks, code scanning alerts, and secret scanning alerts, to write issues, and to read and rerun Actions workflows, in addition to the permissions below. `ADVISOR_CLOUD_MERGE=false` keeps the evaluation and stops merges and deploy recovery. `ADVISOR_GATEKEEPER_ENABLED=false` turns off both.
+The limits, paths, labels, and reviewer are under `advisor-cloud.gatekeeper` in `application.yml`. The token needs to read checks and code scanning alerts, to write issues, and to read and rerun Actions workflows, in addition to the permissions below. `ADVISOR_CLOUD_MERGE=false` keeps the evaluation and stops merges and deploy recovery. `ADVISOR_GATEKEEPER_ENABLED=false` turns off both.
 
 Advisor promote starts at `v0.1.0` for repositories without releases and increments the patch number of an existing stable semantic version. A tag collision or a release tag outside `main` history stops publication for that repository.
 
