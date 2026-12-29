@@ -56,8 +56,8 @@ advisor-cloud:
   gatekeeper:
     enabled: ${ADVISOR_GATEKEEPER_ENABLED:true}
     models:
-      triage: ${ADVISOR_TRIAGE_MODEL:inkling-2-mini:latest}
-      primary-judge: ${ADVISOR_JUDGE_MODEL:GLM-5.3-Flash}
+      triage: ${ADVISOR_TRIAGE_MODEL:inkling-2-mini-basalt}
+      primary-judge: ${ADVISOR_JUDGE_MODEL:DeepSeek-V4.1-Flash-1214}
       co-judge: ${ADVISOR_CO_JUDGE_MODEL:Qwen4-35B-A3B}
     model-timeout: 15m
     # A MERGE below this confidence also needs the co-judge.
