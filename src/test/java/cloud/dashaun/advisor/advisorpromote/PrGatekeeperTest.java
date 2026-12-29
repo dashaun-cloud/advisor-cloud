@@ -74,8 +74,8 @@ class PrGatekeeperTest {
             -    JBP_CONFIG_OPEN_JDK_JRE: '{ jre: { version: 8.0.+ } }'
             +    JBP_CONFIG_OPEN_JDK_JRE: '{ jre: { version: 11.0.+ } }'
             """;
-    private static final String TRIAGE = "inkling-2-mini:latest";
-    private static final String GLM = "GLM-5.3-Flash";
+    private static final String TRIAGE = "inkling-2-mini-basalt";
+    private static final String DEEPSEEK = "DeepSeek-V4.1-Flash-1214";
     private static final String QWEN = "Qwen4-35B-A3B";
     private static final Scan CLEAN = new Scan(ScanStatus.CLEAN, "Nothing found");
 
@@ -128,14 +128,14 @@ class PrGatekeeperTest {
         pullRequest(HEAD);
         files(new ChangedFile("src/main/java/Value.java", null, 10, 2));
         replies.put(TRIAGE, triage("STANDARD_REVIEW"));
-        replies.put(GLM, verdict("MERGE", "LOW", 0.95));
+        replies.put(DEEPSEEK, verdict("MERGE", "LOW", 0.95));
         replies.put(QWEN, verdict("MERGE", "LOW", 0.95));
     }
 
     @Test
     void asksAnUnreachableJudgeAgainOnlyAfterThePause() {
         when(cloud.retryAfter()).thenReturn(java.time.Duration.ofHours(1));
-        replies.remove(GLM);
+        replies.remove(DEEPSEEK);
         gatekeeper.review(workspace);
         int asked = models().size();
         gatekeeper.review(workspace);
@@ -152,7 +152,7 @@ class PrGatekeeperTest {
 
         assertThat(nodes).containsExactly("collectContextNode", "hardStopCheckNode", "triageNode", "primaryJudgeNode",
                 "deterministicGateNode", "mergeNode");
-        assertThat(models()).containsExactly(TRIAGE, GLM);
+        assertThat(models()).containsExactly(TRIAGE, DEEPSEEK);
         verify(forge).merge(repository, new ForgeApi.Proposal(7, "feature", HEAD, "main"));
         verify(pullRequests, never()).deleteBranch(any(), any());
         verifyNoIssue();
@@ -184,17 +184,17 @@ class PrGatekeeperTest {
         gatekeeper.review(workspace);
 
         assertThat(nodes).endsWith("primaryJudgeNode", "coJudgeNode", "humanInTheLoopNode");
-        assertThat(issue()).contains("@dashaun ", "The judges disagree: GLM-5.3-Flash decided MERGE and Qwen4-35B-A3B "
+        assertThat(issue()).contains("@dashaun ", "The judges disagree: DeepSeek-V4.1-Flash-1214 decided MERGE and Qwen4-35B-A3B "
                 + "decided REQUEST_CHANGES");
         verifyPullRequestUntouched();
     }
 
     @Test
     void asksTheCoJudgeWithoutShowingItTheFirstVerdict() {
-        replies.put(GLM, verdict("MERGE", "LOW", 0.6));
+        replies.put(DEEPSEEK, verdict("MERGE", "LOW", 0.6));
         gatekeeper.review(workspace);
 
-        assertThat(models()).containsExactly(TRIAGE, GLM, QWEN);
+        assertThat(models()).containsExactly(TRIAGE, DEEPSEEK, QWEN);
         assertThat(prompts.getLast().getInstructions()).noneMatch(AssistantMessage.class::isInstance);
         assertThat(nodes).endsWith("coJudgeNode", "deterministicGateNode", "mergeNode");
     }
@@ -203,7 +203,7 @@ class PrGatekeeperTest {
     void requiresConsensusForADependencyChangeWhateverTriageSays() {
         files(new ChangedFile("pom.xml", null, 1, 1));
         gatekeeper.review(workspace);
-        assertThat(models()).containsExactly(TRIAGE, GLM, QWEN);
+        assertThat(models()).containsExactly(TRIAGE, DEEPSEEK, QWEN);
     }
 
     @Test
@@ -229,7 +229,7 @@ class PrGatekeeperTest {
 
     @Test
     void opensAnIssueWhenAJudgeEvaluatedAnotherCommit() {
-        replies.put(GLM, verdict("MERGE", "LOW", 0.95).replace(HEAD, MOVED));
+        replies.put(DEEPSEEK, verdict("MERGE", "LOW", 0.95).replace(HEAD, MOVED));
         gatekeeper.review(workspace);
         assertThat(issue()).contains("SHA drift", MOVED);
         verifyPullRequestUntouched();
@@ -265,10 +265,10 @@ class PrGatekeeperTest {
         advisorPushed(HEAD);
         files(new ChangedFile("pom.xml", null, 1, 1), new ChangedFile("manifest.yml", null, 1, 1));
         when(pullRequests.diff(repository, 7)).thenReturn(JAVA_UPGRADE);
-        replies.put(GLM, verdict("MERGE", "MEDIUM", 0.95));
+        replies.put(DEEPSEEK, verdict("MERGE", "MEDIUM", 0.95));
         gatekeeper.review(workspace);
 
-        assertThat(models()).containsExactly(GLM);
+        assertThat(models()).containsExactly(DEEPSEEK);
         // In the user message a judge takes this for an injection attempt.
         assertThat(prompts.getFirst().getSystemMessage().getText()).contains("the owner's upgrade service");
         assertThat(prompts.getFirst().getUserMessage().getText()).doesNotContain("upgrade service");
@@ -279,7 +279,7 @@ class PrGatekeeperTest {
     void neverMergesAnAdvisorUpgradeThatTheJudgeRejects() {
         advisorPushed(HEAD);
         files(new ChangedFile("pom.xml", null, 1, 1));
-        replies.put(GLM, verdict("MERGE", "HIGH", 0.95));
+        replies.put(DEEPSEEK, verdict("MERGE", "HIGH", 0.95));
         gatekeeper.review(workspace);
         assertThat(issue()).contains("HIGH risk");
         verify(forge, never()).merge(any(), any());
@@ -299,7 +299,7 @@ class PrGatekeeperTest {
         advisorPushed(HEAD);
         files(new ChangedFile("pom.xml", null, 1, 1), new ChangedFile("src/main/java/Value.java", null, 1, 1));
         gatekeeper.review(workspace);
-        assertThat(models()).containsExactly(TRIAGE, GLM, QWEN);
+        assertThat(models()).containsExactly(TRIAGE, DEEPSEEK, QWEN);
     }
 
     @Test
@@ -347,14 +347,14 @@ class PrGatekeeperTest {
         gatekeeper.review(workspace);
 
         verify(forge).comment(eq(self), eq(7), isNull(), startsWith("@dashaun For information"));
-        assertThat(models()).containsExactly(TRIAGE, GLM, QWEN);
+        assertThat(models()).containsExactly(TRIAGE, DEEPSEEK, QWEN);
         verify(forge).merge(eq(self), any());
         verifyNoIssue();
     }
 
     @Test
     void waitsWhenAJudgeIsUnreachable() {
-        replies.remove(GLM);
+        replies.remove(DEEPSEEK);
         gatekeeper.review(workspace);
         assertThat(nodes).endsWith("primaryJudgeNode");
         verifyNoIssue();
@@ -363,7 +363,7 @@ class PrGatekeeperTest {
 
     @Test
     void postsFindingsAndNeverMergesWhenAJudgeRequestsChanges() {
-        replies.put(GLM, verdict("REQUEST_CHANGES", "LOW", 0.9));
+        replies.put(DEEPSEEK, verdict("REQUEST_CHANGES", "LOW", 0.9));
         gatekeeper.review(workspace);
 
         assertThat(nodes).endsWith("deterministicGateNode", "requestChangesNode").doesNotContain("mergeNode");
@@ -439,9 +439,9 @@ void opensAnIssueForACredentialWithoutCallingAModel() {
 
     @Test
     void opensAnIssueWhenAJudgeReturnsAnIncompleteVerdict() {
-        replies.put(GLM, "{\"decision\":\"MERGE\",\"evaluated_head_sha\":\"" + HEAD + "\"}");
+        replies.put(DEEPSEEK, "{\"decision\":\"MERGE\",\"evaluated_head_sha\":\"" + HEAD + "\"}");
         gatekeeper.review(workspace);
-        assertThat(issue()).contains("GLM-5.3-Flash did not return a usable verdict");
+        assertThat(issue()).contains("DeepSeek-V4.1-Flash-1214 did not return a usable verdict");
         verifyPullRequestUntouched();
     }
 
@@ -449,7 +449,7 @@ void opensAnIssueForACredentialWithoutCallingAModel() {
     void usesTheCoJudgeWhenTriageIsDown() {
         replies.remove(TRIAGE);
         gatekeeper.review(workspace);
-        assertThat(models()).containsExactly(TRIAGE, GLM, QWEN);
+        assertThat(models()).containsExactly(TRIAGE, DEEPSEEK, QWEN);
         verify(forge).merge(any(), any());
     }
 
@@ -508,7 +508,7 @@ void opensAnIssueForACredentialWithoutCallingAModel() {
         gatekeeper.review(workspace);
 
         // The reviewer already answered, so both judges decide and triage cannot send it back.
-        assertThat(models().subList(asked, prompts.size())).containsExactly(GLM, QWEN);
+        assertThat(models().subList(asked, prompts.size())).containsExactly(DEEPSEEK, QWEN);
         assertThat(prompts.getLast().getSystemMessage().getText()).contains("The versions are fine.")
                 .doesNotContain("quoted text");
         verify(forge).merge(any(), any());
@@ -517,7 +517,7 @@ void opensAnIssueForACredentialWithoutCallingAModel() {
 
     @Test
     void asksOnceForEachReply() {
-        replies.put(GLM, verdict("REQUEST_CHANGES", "LOW", 0.9));
+        replies.put(DEEPSEEK, verdict("REQUEST_CHANGES", "LOW", 0.9));
         replies.put(QWEN, verdict("MERGE", "LOW", 0.9));
         replies.put(TRIAGE, triage("MEDIUM_RISK_CONSENSUS"));
         when(pullRequests.issueOpen(repository, 99)).thenReturn(true);
