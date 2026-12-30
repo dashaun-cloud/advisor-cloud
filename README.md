@@ -210,3 +210,12 @@ Set the `DTRACK_API_KEY` Actions secret at the repository level or share it with
 The `SLSA Build Level 3` badge in this README is a static label. The SLSA project ships no live, verified README badge, and shields.io does not expose one. It is a declaration, not an attestation: the actual proof of SLSA Level 3 for a given artifact is the signed provenance you verify with `scripts/verify-provenance.sh` and the "Verified" marker GitHub's Artifact Attestations attaches to the release assets.
 
 The public Advisor Verify Loop repository supplied the Spring Boot JAR inspection logic. Its Apache 2.0 license is included.
+
+
+## External verification handoff
+
+Advisor Cloud exposes an opt-in verification handoff contract (`advisor-cloud.handoff.enabled=false`, `advisor-cloud.handoff.projects=[]` by default) so external Software Factory workers can submit SHA-bound verification results for explicitly registered repositories without enabling new personal repositories by default or changing existing Advisor Promote release ownership:
+
+- `GET /api/v1/handoff/projects` lists explicitly registered repositories, their required checks, and their configured `releaseOwner` (`ADVISOR_PROMOTE` or `EXTERNAL`).
+- `POST /api/v1/handoff/verifications` accepts `v1` results authenticated with `Authorization: Bearer` or `X-Advisor-Handoff-Token`, rejects unregistered or disabled repositories (`403`), rejects closed, forked, or stale `baseSha`/`headSha` revisions (`409`), rejects release-ownership mismatches (`409`), and persists atomic receipts under `<data>/state/handoff/<owner>/<repo>/pr-<number>.json`.
+- `GET /api/v1/handoff/verifications/{owner}/{repo}/{prNumber}` returns the stored receipt for an explicitly registered repository.
