@@ -53,6 +53,10 @@ advisor-cloud:
   verify-pull-request-authors: ${ADVISOR_VERIFY_PULL_REQUEST_AUTHORS:}
   verify-pull-request-repos: ${ADVISOR_VERIFY_PULL_REQUEST_REPOS:}
   run: ${ADVISOR_CLOUD_RUN:}
+  handoff:
+    enabled: ${ADVISOR_HANDOFF_ENABLED:false}
+    api-token: ${ADVISOR_HANDOFF_API_TOKEN:}
+    projects: []
   gatekeeper:
     enabled: ${ADVISOR_GATEKEEPER_ENABLED:true}
     models:
